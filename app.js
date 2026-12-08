@@ -275,6 +275,10 @@
       return;
     }
     st.file=file; st.src=src; st.w=w; st.h=h;
+    // pick the engine by how long the heavy model would take on this photo:
+    // about 1600 s per megapixel on a CPU-only browser
+    st.autoSwitched = false;
+    if ((w * h) / 1e6 * 1600 > 600 && st.engine === 'best') { st.engine = 'fast'; st.autoSwitched = true; }
     fname.textContent = file.name || 'صورة';
     fdims.textContent = w + ' × ' + h + ' بكسل · ' + fmtBytes(file.size);
     thumb.src = src.toDataURL('image/jpeg', 0.7);
@@ -304,7 +308,10 @@
         kind = 'ok';
       }
     }
-    if (hint) show(kind, hint); else hideNote();
+    if (st.autoSwitched) {
+      show('warn', 'الصورة دي كبيرة على وضع «أعلى جودة» (كان ممكن تاخد حوالي ' + fmtT((px / 1e6) * 1600 * 1000) + ')، فبدأنا بالوضع الأسرع. تقدر تختار «أعلى جودة» من فوق لو مش مستعجل.');
+      st.autoSwitched = false;
+    } else if (hint) show(kind, hint); else hideNote();
     paintEngines();
     goBtn.disabled = false;
   }
