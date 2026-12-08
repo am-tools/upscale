@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>مكبّر الصور — كبّر صورك ٢× و٤×</title>
+<meta name="description" content="مكبّر صور مجاني شغّال جوه المتصفح: يكبّر الصورة ٢× أو ٤× بالذكاء الاصطناعي من غير ما تترفع على أي سيرفر.">
+<meta name="theme-color" content="#0f172a">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🖼️</text></svg>">
+<style>
+  :root{
+    --bg:#f6f7fb; --card:#ffffff; --ink:#0f172a; --muted:#64748b; --line:#e2e8f0;
+    --brand:#2563eb; --brand-dark:#1d4ed8; --ok:#059669; --warn:#b45309; --err:#dc2626;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    background:var(--bg); color:var(--ink);
+    font-family:system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif;
+    line-height:1.65; -webkit-text-size-adjust:100%;
+    padding:20px 14px 40px;
+  }
+  .wrap{max-width:720px;margin:0 auto}
+  header{text-align:center;margin:8px 0 18px}
+  h1{font-size:26px;margin:0 0 6px;letter-spacing:-.3px}
+  .sub{margin:0;color:var(--muted);font-size:15px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px;box-shadow:0 1px 2px rgba(15,23,42,.04)}
+  .card + .card{margin-top:14px}
+  .drop{
+    display:block;border:2px dashed #cbd5e1;border-radius:16px;padding:26px 16px;text-align:center;
+    cursor:pointer;transition:border-color .15s,background .15s;background:#fbfcff;
+  }
+  .drop:hover,.drop.hot{border-color:var(--brand);background:#eff6ff}
+  .drop .big{font-size:34px;line-height:1;margin-bottom:8px}
+  .drop .t{font-weight:600;font-size:16px}
+  .drop .h{color:var(--muted);font-size:13px;margin-top:4px}
+  input[type=file]{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+  .file{display:none;align-items:center;gap:12px;margin-top:14px}
+  .file.show{display:flex}
+  .file img{width:64px;height:64px;object-fit:cover;border-radius:10px;border:1px solid var(--line);background:#fff}
+  .file .meta{font-size:14px;min-width:0}
+  .file .meta b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:52vw}
+  .file .meta span{color:var(--muted);font-size:13px}
+  .seg{display:flex;gap:8px;margin-top:16px}
+  .seg button{
+    flex:1;padding:12px 8px;border-radius:12px;border:1px solid var(--line);background:#fff;
+    font:inherit;font-weight:600;color:var(--ink);cursor:pointer;transition:.15s;
+  }
+  .seg button small{display:block;font-weight:400;color:var(--muted);font-size:12px}
+  .seg button.on{border-color:var(--brand);background:#eff6ff;color:var(--brand-dark)}
+  .go{
+    width:100%;margin-top:14px;padding:15px;border:0;border-radius:14px;background:var(--brand);color:#fff;
+    font:inherit;font-size:17px;font-weight:700;cursor:pointer;transition:.15s;
+  }
+  .go:hover{background:var(--brand-dark)}
+  .go:disabled{background:#94a3b8;cursor:not-allowed}
+  .bar{display:none;margin-top:14px}
+  .bar.show{display:block}
+  .bar .track{height:10px;border-radius:99px;background:#e2e8f0;overflow:hidden}
+  .bar .fill{height:100%;width:0;background:var(--brand);border-radius:99px;transition:width .2s}
+  .bar .lbl{font-size:13px;color:var(--muted);margin-top:6px;text-align:center}
+  .note{display:none;margin-top:12px;padding:11px 13px;border-radius:12px;font-size:14px}
+  .note.show{display:block}
+  .note.err{background:#fef2f2;color:#991b1b;border:1px solid #fecaca}
+  .note.warn{background:#fffbeb;color:#92400e;border:1px solid #fde68a}
+  .note.ok{background:#ecfdf5;color:#065f46;border:1px solid #a7f3d0}
+  #result{display:none}
+  #result.show{display:block}
+  .stage{margin-top:12px;border-radius:14px;overflow:hidden;background:#0f172a;display:flex;justify-content:center}
+  .stage canvas{display:block;max-width:100%;height:auto}
+  .tabs{display:flex;gap:8px;margin-top:12px}
+  .tabs button{flex:1;padding:9px;border-radius:10px;border:1px solid var(--line);background:#fff;font:inherit;font-size:14px;cursor:pointer}
+  .tabs button.on{background:#0f172a;color:#fff;border-color:#0f172a}
+  .dl{display:flex;gap:10px;margin-top:12px;flex-wrap:wrap}
+  .dl a,.dl button{
+    flex:1;min-width:140px;text-align:center;padding:13px;border-radius:12px;border:1px solid var(--line);
+    background:#fff;color:var(--ink);font:inherit;font-weight:600;text-decoration:none;cursor:pointer;
+  }
+  .dl a.primary{background:var(--ok);color:#fff;border-color:var(--ok)}
+  .again{width:100%;margin-top:10px;padding:11px;border-radius:12px;border:1px dashed #cbd5e1;background:#fff;font:inherit;color:var(--muted);cursor:pointer}
+  .cmp{display:none;margin-top:14px;border:1px solid var(--line);border-radius:14px;padding:12px}
+  .cmp.show{display:block}
+  .cmp .ttl{font-size:14px;font-weight:600;margin-bottom:4px}
+  .cmp .sub2{font-size:12px;color:var(--muted);margin-bottom:10px}
+  .cmp .row{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+  .cmp figure{margin:0;text-align:center}
+  .cmp canvas{width:300px;max-width:100%;height:auto;display:block;border-radius:10px;background:#000}
+  .cmp figcaption{font-size:12px;color:var(--muted);margin-top:4px}
+  .opt{display:flex;align-items:center;gap:8px;margin-top:12px;font-size:14px;color:var(--muted)}
+  .opt input{width:18px;height:18px}
+  footer{max-width:720px;margin:22px auto 0;color:var(--muted);font-size:12.5px;text-align:center;line-height:1.8}
+  footer a{color:var(--muted)}
+  .badge{display:inline-block;background:#eef2ff;color:#3730a3;border-radius:99px;padding:3px 10px;font-size:12px;margin-bottom:10px}
+  .hint{font-size:12.5px;color:var(--muted);margin-top:10px;line-height:1.6}
+  .seg.eng{margin-top:16px;gap:10px}
+  .seg.eng button{flex:1 1 0;min-height:62px;padding:10px 8px;font-size:15px;line-height:1.35;white-space:normal}
+  .seg.eng button small{display:block;margin-top:5px;font-size:12px;line-height:1.4}
+  .cancel{display:none;margin-top:10px;width:100%;padding:10px;border-radius:12px;border:1px solid var(--line);background:#fff;color:var(--muted);font:inherit;font-size:14px;cursor:pointer}
+  .cancel.show{display:block}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <span class="badge">مجاني · بيشتغل على جهازك</span>
+    <h1>مكبّر الصور</h1>
+    <p class="sub">اختار صورة، وكبّرها ٢× أو ٤× بالذكاء الاصطناعي. الصورة مش بتترفع على أي سيرفر.</p>
+  </header>
+
+  <div class="card">
+    <label class="drop" id="drop" for="picker">
+      <div class="big">🖼️</div>
+      <div class="t">اختار صورة أو اسحبها هنا</div>
+      <div class="h">JPG · PNG · WEBP — ومن الآيفون مباشرة من الصور</div>
+    </label>
+    <input type="file" id="picker" accept="image/*">
+
+    <div class="file" id="fileInfo">
+      <img id="thumb" alt="">
+      <div class="meta"><b id="fname"></b><span id="fdims"></span></div>
+    </div>
+
+    <div class="seg eng" id="eng">
+      <button data-eng="fast">أسرع <small>موديل أخف · 2×</small></button>
+      <button data-eng="best" class="on">أعلى جودة <small>Real-ESRGAN x4plus · 4×</small></button>
+    </div>
+    <div class="hint" id="engNote"></div>
+
+    <label class="opt"><input type="checkbox" id="sharpen"> زيادة حدّة خفيفة بعد التكبير (اختياري — بيزوّد الإحساس بالرسمة، سيبها فاضية لو عايز نتيجة طبيعية)</label>
+    <button class="go" id="go" disabled>كبّر الصورة</button>
+
+    <div class="bar" id="bar"><div class="track"><div class="fill" id="fill"></div></div><div class="lbl" id="lbl"></div><button class="cancel" id="cancel">إلغاء</button></div>
+    <div class="note" id="note"></div>
+  </div>
+
+  <div class="card" id="result">
+    <div class="tabs" id="tabs">
+      <button data-view="after" class="on">بعد التكبير</button>
+      <button data-view="before">الأصل مكبّر عادي</button>
+    </div>
+    <div class="stage"><canvas id="afterCanvas"></canvas><canvas id="beforeCanvas" style="display:none"></canvas></div>
+    <div class="cmp" id="cmp">
+      <div class="ttl">مقارنة على البكسل الحقيقي (١٠٠٪)</div>
+      <div class="sub2">نفس الجزء من الصورة، من غير أي تصغير للعرض — كده تقدر تشوف الفرق.</div>
+      <div class="row">
+        <figure><canvas id="cmpBefore" width="300" height="300"></canvas><figcaption>قبل: تكبير عادي</figcaption></figure>
+        <figure><canvas id="cmpAfter" width="300" height="300"></canvas><figcaption>بعد: مكبّر الصور</figcaption></figure>
+      </div>
+    </div>
+    <div class="dl">
+      <a id="dlJpg" class="primary" download>تحميل JPG</a>
+      <a id="dlPng" download>تحميل PNG</a>
+    </div>
+    <button class="again" id="again">صورة تانية</button>
+  </div>
+
+  <footer>
+    التكبير بيحصل على جهازك بالكامل، مفيش رفع ولا تسجيل. النتائج أحسن مع الصور الصغيرة والقديمة والوجوه،
+    وأحسن نتيجة في تفاصيل البشرة والشعر بتيجي من وضع «أعلى جودة».<br>
+    الموديلات: <b>Real-ESRGAN x4plus</b> و <b>realesr-general-x4v3</b> شغّالين بمحرك <a href="https://onnxruntime.ai/" target="_blank" rel="noopener">ONNX Runtime Web</a> — مفتوح المصدر (BSD-3 / MIT).
+  </footer>
+</div>
+
+<script>
+/* Ask the service worker to add COOP/COEP so WASM can run multi-threaded. It waits for the
+   worker to finish caching the model, then reloads once. If anything fails we carry on as-is. */
+(function(){
+  if (!('serviceWorker' in navigator)) return;
+  if (window.crossOriginIsolated) return;
+  try { if (sessionStorage.getItem('coi-tried')) return; } catch (e) {}
+  var fired = false;
+  function go(){ if (fired) return; fired = true; try { sessionStorage.setItem('coi-tried','1'); } catch (e) {} location.reload(); }
+  navigator.serviceWorker.register('sw.js').then(function(){
+    var to = setTimeout(go, 15000);
+    navigator.serviceWorker.ready.then(function(){ clearTimeout(to); go(); }).catch(function(){ clearTimeout(to); go(); });
+  }).catch(function(){});
+})();
+</script>
+<script src="app.js?v=18"></script>
+</body>
+</html>
