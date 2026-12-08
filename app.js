@@ -60,6 +60,7 @@
                   'https://unpkg.com/onnxruntime-web@1.31.1/dist/'];
 
   function loadScript(urls){
+    var THR = threadCount(n);
     return new Promise(function(res, rej){
       var i = 0;
       function next(){
@@ -78,12 +79,23 @@
   var WK = { list: [], engId: null };
   var ORT_JS_URL = ORT_JS[0], ORT_BASE_URL = ORT_BASE[0];
 
+  function threadCount(n){
+    // Multi-threaded WASM needs SharedArrayBuffer, which needs cross-origin isolation.
+    var coi = (typeof SharedArrayBuffer !== 'undefined') && self.crossOriginIsolated;
+    var q = new URLSearchParams(location.search);
+    var force = parseInt(q.get('t') || '0', 10);
+    var cores = navigator.hardwareConcurrency || 2;
+    if (force > 0) return force;
+    if (!coi) return 1;
+    return Math.max(1, Math.min(4, Math.floor(cores / Math.max(1, n))));
+  }
+
   function initWorkers(eng, n, onNote){
     if (onNote) onNote('بنجهّز ' + n + ' مسارات شغل وبنحمّل الموديل (' + eng.mb + '، أول مرة بس)…');
     return new Promise(function(res, rej){
       var list = [], ready = 0, failed = false;
       for (var i = 0; i < n; i++) (function(){
-        var wk = new Worker('worker.js?v=15');
+        var wk = new Worker('worker.js?v=16');
         var slot = { wk: wk, job: null };
         wk.onmessage = function(e){
           var m = e.data;
@@ -95,7 +107,7 @@
           }
         };
         wk.onerror = function(er){ if (!failed) { failed = true; rej(new Error('worker: ' + ((er && er.message) || 'load error'))); } };
-        wk.postMessage({ type: 'init', ortJs: ORT_JS_URL, ortBase: ORT_BASE_URL, modelUrl: eng.urls[0], threads: 1 });
+        wk.postMessage({ type: 'init', ortJs: ORT_JS_URL, ortBase: ORT_BASE_URL, modelUrl: eng.urls[0], threads: THR });
         list.push(slot);
       })();
     });
@@ -319,6 +331,8 @@
       keepAwake();
       setProgress(0.01, 'بنجهّز الموديل…');
       var n = Math.min(eng.maxWorkers, Math.max(1, (navigator.hardwareConcurrency || 2)));
+      var wq = parseInt(new URLSearchParams(location.search).get('w') || '0', 10);
+      if (wq > 0) n = Math.min(eng.maxWorkers, wq);
       if (eng.id === 'best' && (navigator.hardwareConcurrency || 2) >= 6 && (navigator.deviceMemory || 4) >= 8) n = 3;
       if (WK.engId !== eng.id || !WK.list.length) {
         for (var wi = 0; wi < WK.list.length; wi++) { try { WK.list[wi].wk.terminate(); } catch (e) {} }
