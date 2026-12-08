@@ -40,7 +40,7 @@
       gpu:{tile:192, m:16}, wasm:{tile:192, m:12} }
   };
 
-  var st = {file:null, src:null, w:0, h:0, scale:2, engine:(HAS_GPU?'best':'fast'), busy:false, cancel:false,
+  var st = {file:null, src:null, w:0, h:0, scale:2, engine:'best', busy:false, cancel:false,
             outW:0, outH:0, urlJpg:null, urlPng:null, ep:''};
 
   function show(kind, msg){ note.className='note show '+kind; note.innerHTML=msg; }
@@ -283,17 +283,19 @@
   }
 
   function ready(){
-    if (!st.src) { goBtn.disabled = true; return; }
+    if (!st.src) { goBtn.disabled = true; paintEngines(); return; }
+    st.scale = (st.engine === 'best') ? 4 : 2;
     var px = st.w * st.h;
     var hint = '';
-    if (st.scale === 4 && px * 16 > MAXOUT) {
-      hint = 'الصورة دي كبيرة على ٤× على الجهاز ده (النتيجة هتعدي حدود المتصفح) — لو اخترت ٤× هنعملها ٢× تلقائي.';
+    if (px * st.scale * st.scale > MAXOUT) {
+      hint = 'الصورة كبيرة على ٤× على الجهاز ده، فهنطلع ٢× (أكبر حجم ممكن هنا).';
     } else if (px > 2.5e6) {
       hint = 'صورة كبيرة: التكبير هيمشي على قطع صغيرة، فممكن ياخد دقايق. سيب التاب مفتوح.';
     } else if (px > 9e5) {
       hint = 'صورة متوسطة الحجم — التكبير ممكن ياخد من نص دقيقة لدقيقة.';
     }
     if (hint) show('warn', hint); else hideNote();
+    paintEngines();
     goBtn.disabled = false;
   }
 
@@ -311,7 +313,7 @@
     result.classList.remove('show');
     cmp.classList.remove('show');
     var eng = ENGINES[st.engine];
-    var scale = st.scale, autoNote = '';
+    var scale = (st.engine === 'best') ? 4 : 2, autoNote = '';
     if (scale === 4 && st.w * st.h * 16 > MAXOUT) {
       scale = 2;
       autoNote = 'ملاحظة: الصورة كبيرة على ٤× على الجهاز ده، فعملتلك ٢× (أكبر حجم ممكن هنا). ';
@@ -390,9 +392,10 @@
       b.classList.toggle('on', b.dataset.eng === st.engine);
     });
     if (engNote) {
-      engNote.innerHTML = (st.engine === 'best')
-        ? 'أعلى جودة: موديل Real-ESRGAN x4plus — بيحافظ على تفاصيل البشرة والشعر. تحميله ٦٧ ميجا أول مرة، وبياخد وقت أطول من الوضع السريع.'
-        : 'أسرع: موديل أخف (٤.٨ ميجا) وبيشتغل على أي جهاز، بس ناعم أكتر على تفاصيل الوش.';
+      var outTxt = st.src ? (' · هتطلع ' + (st.w * (st.engine === 'best' ? 4 : 2)) + ' × ' + (st.h * (st.engine === 'best' ? 4 : 2))) : '';
+      engNote.innerHTML = ((st.engine === 'best')
+        ? 'أعلى جودة: موديل Real-ESRGAN x4plus، بيكبّر ٤× وبيحافظ على تفاصيل البشرة والشعر. تحميله ٦٧ ميجا أول مرة، وبياخد وقت أطول (دقايق) من الوضع السريع.'
+        : 'أسرع: موديل أخف بيكبّر ٢× في نص دقيقة تقريبًا، بس ناعم أكتر على تفاصيل الوش.') + outTxt;
     }
   }
   paintEngines();
@@ -401,12 +404,6 @@
   ['dragenter','dragover'].forEach(function(ev){ drop.addEventListener(ev, function(e){ e.preventDefault(); drop.classList.add('hot'); }); });
   ['dragleave','drop'].forEach(function(ev){ drop.addEventListener(ev, function(e){ e.preventDefault(); drop.classList.remove('hot'); }); });
   drop.addEventListener('drop', function(e){ var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]; acceptFile(f); });
-  seg.addEventListener('click', function(e){
-    var b = e.target.closest('button[data-scale]'); if (!b) return;
-    st.scale = parseInt(b.dataset.scale, 10);
-    Array.prototype.forEach.call(seg.querySelectorAll('button'), function(x){ x.classList.toggle('on', x === b); });
-    result.classList.remove('show'); ready();
-  });
   if (engSeg) engSeg.addEventListener('click', function(e){
     var b = e.target.closest('button[data-eng]'); if (!b) return;
     st.engine = b.dataset.eng;
