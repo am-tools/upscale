@@ -1,1 +1,271 @@
-<!doctype html><title>PDF لصور · AM Tools</title><p>stub
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PDF لصور · AM Tools</title>
+<style>
+  :root{--bg:#f4f6f9;--card:#fff;--ink:#0f1f3d;--muted:#63708a;--line:#e3e8f0;--ok:#0f9d6e;--warn:#b46b00;--err:#c0392b}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;line-height:1.6}
+  .wrap{max-width:760px;margin:0 auto;padding:18px 16px 60px}
+  h1{font-size:22px;margin:8px 0 4px}
+  .sub{color:var(--muted);font-size:14px;margin:0 0 18px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:14px}
+  .drop{border:2px dashed #c9d3e4;border-radius:14px;padding:26px 14px;text-align:center;color:var(--muted);cursor:pointer}
+  .drop.hot{border-color:var(--ok);background:#f2fbf7}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  label{font-size:14px;color:var(--muted)}
+  select,input[type=number],input[type=text]{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink)}
+  button{font:inherit;border:0;border-radius:12px;padding:11px 16px;background:var(--ink);color:#fff;cursor:pointer}
+  button:disabled{opacity:.45;cursor:default}
+  button.ghost{background:#eef2f8;color:var(--ink)}
+  button.ok{background:var(--ok)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px;margin-top:12px}
+  .pg{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#fafbfd}
+  .pg img{width:100%;display:block;background:#eef1f6}
+  .pg .cap{font-size:12px;color:var(--muted);padding:6px 8px;display:flex;justify-content:space-between;gap:6px}
+  .pg a{color:var(--ok);text-decoration:none;font-weight:600}
+  .bar{height:8px;background:#e9eef6;border-radius:99px;overflow:hidden;margin-top:10px}
+  .bar>i{display:block;height:100%;width:0;background:var(--ok);transition:width .2s}
+  .note{font-size:14px;margin-top:10px;padding:10px 12px;border-radius:12px;display:none}
+  .note.show{display:block}
+  .note.ok{background:#eefaf4;color:#0b6b4b}
+  .note.warn{background:#fff7e8;color:var(--warn)}
+  .note.err{background:#fdeeec;color:var(--err)}
+  .foot{color:var(--muted);font-size:13px;text-align:center;margin-top:18px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>PDF لصور</h1>
+  <p class="sub">اختار PDF، شوف الصفحات، ونزّلها صور JPG أو PNG. كل حاجة بتحصل على جهازك — مفيش رفع لأي سيرفر.</p>
+
+  <div class="card">
+    <div class="drop" id="drop">
+      <div id="dropText">دوس هنا أو اسحب ملف PDF</div>
+      <input type="file" id="picker" accept="application/pdf,.pdf" hidden>
+    </div>
+    <div class="row" style="margin-top:14px">
+      <div><label for="dpi">الجودة</label><br>
+        <select id="dpi">
+          <option value="96">خفيف · 96 DPI</option>
+          <option value="150" selected>كويس · 150 DPI</option>
+          <option value="200">عالي · 200 DPI</option>
+          <option value="300">طباعة · 300 DPI</option>
+        </select>
+      </div>
+      <div><label for="fmt">الصيغة</label><br>
+        <select id="fmt"><option value="image/jpeg" selected>JPG</option><option value="image/png">PNG</option></select>
+      </div>
+      <div><label for="range">الصفحات (فاضي = الكل)</label><br>
+        <input type="text" id="range" placeholder="مثال: 1-3,7" size="12">
+      </div>
+    </div>
+    <div class="row" style="margin-top:14px">
+      <button id="go" disabled>حوّل لصور</button>
+      <button id="cancel" class="ghost" style="display:none">إلغاء</button>
+      <button id="zip" class="ok" style="display:none">تحميل الكل ZIP</button>
+    </div>
+    <div class="bar" id="bar" style="display:none"><i id="fill"></i></div>
+    <div class="note" id="note"></div>
+  </div>
+
+  <div class="card" id="pagesCard" style="display:none">
+    <div class="row" style="justify-content:space-between">
+      <strong id="pagesTitle">الصفحات</strong>
+      <span id="totalSize" class="sub" style="margin:0"></span>
+    </div>
+    <div class="grid" id="grid"></div>
+  </div>
+
+  <p class="foot">بيتحوّل صفحة صفحة، فمفيش ملف كبير بيقفل المتصفح. <a href="../" style="color:var(--ok)">رجوع</a></p>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
+<script>
+(function(){
+  'use strict';
+  var $=function(id){return document.getElementById(id);};
+  var picker=$('picker'), drop=$('drop'), dropText=$('dropText'), goBtn=$('go'), cancelBtn=$('cancel'),
+      zipBtn=$('zip'), bar=$('bar'), fill=$('fill'), note=$('note'), grid=$('grid'),
+      pagesCard=$('pagesCard'), pagesTitle=$('pagesTitle'), totalSize=$('totalSize'),
+      dpiSel=$('dpi'), fmtSel=$('fmt'), rangeIn=$('range');
+
+  pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+
+  var st={doc:null, name:'', count:0, busy:false, cancel:false, out:[], urls:[]};
+
+  function show(kind,msg){ note.className='note show '+kind; note.textContent=msg; }
+  function hideNote(){ note.className='note'; note.textContent=''; }
+  function fmtBytes(n){ return n>=1048576 ? (n/1048576).toFixed(2)+' ميجا' : Math.round(n/1024)+' كيلو'; }
+  function clearOut(){
+    st.urls.forEach(function(u){ try{ URL.revokeObjectURL(u); }catch(e){} });
+    st.urls=[]; st.out=[]; grid.innerHTML=''; totalSize.textContent='';
+  }
+
+  function parseRange(txt, count){
+    if (!txt || !txt.trim()) return Array.from({length:count},function(_,i){return i+1;});
+    var set=[];
+    txt.split(',').forEach(function(part){
+      part=part.trim(); if(!part) return;
+      var m=part.match(/^(\d+)\s*-\s*(\d+)$/);
+      if(m){ var a=+m[1], b=+m[2]; if(a>b){var t=a;a=b;b=t;} for(var i=a;i<=b;i++) if(i>=1&&i<=count) set.push(i); }
+      else if(/^\d+$/.test(part)){ var n=+part; if(n>=1&&n<=count) set.push(n); }
+    });
+    return set.filter(function(v,i,a){ return a.indexOf(v)===i; }).sort(function(a,b){return a-b;});
+  }
+
+  async function openPdf(file){
+    clearOut(); hideNote();
+    if (!file) return;
+    if (!/pdf$/i.test(file.name) && file.type!=='application/pdf') { show('err','الملف ده مش PDF.'); return; }
+    show('ok','بفتح الملف…');
+    try{
+      var buf=await file.arrayBuffer();
+      st.doc=await pdfjsLib.getDocument({data:new Uint8Array(buf)}).promise;
+      st.name=(file.name||'document').replace(/\.pdf$/i,'');
+      st.count=st.doc.numPages;
+      dropText.textContent=file.name+' · '+st.count+' صفحة';
+      pagesCard.style.display='block';
+      pagesTitle.textContent='الصفحات ('+st.count+')';
+      goBtn.disabled=false;
+      show('ok','الملف اتفتح: '+st.count+' صفحة. اختار الجودة واضغط «حوّل لصور».');
+    }catch(err){
+      console.error(err);
+      show('err','مش عارف أفتح الـ PDF ده. لو متحمي بكلمة سر، شيلها الأول وجرّب تاني.');
+      goBtn.disabled=true;
+    }
+  }
+
+  function renderPage(num, scale){
+    return st.doc.getPage(num).then(function(page){
+      var vp=page.getViewport({scale:scale});
+      var c=document.createElement('canvas');
+      c.width=Math.max(1,Math.floor(vp.width)); c.height=Math.max(1,Math.floor(vp.height));
+      var ctx=c.getContext('2d');
+      ctx.fillStyle='#fff'; ctx.fillRect(0,0,c.width,c.height);
+      return page.render({canvasContext:ctx, viewport:vp}).promise.then(function(){ return c; });
+    });
+  }
+
+  function toBlob(canvas, type, q){
+    return new Promise(function(res,rej){
+      try{ canvas.toBlob(function(b){ b?res(b):rej(new Error('encode failed')); }, type, q); }catch(e){ rej(e); }
+    });
+  }
+
+  async function convert(){
+    if (!st.doc || st.busy) return;
+    st.busy=true; st.cancel=false;
+    clearOut();
+    var pages=parseRange(rangeIn.value, st.count);
+    if(!pages.length){ show('err','نطاق الصفحات مش مفهوم. اكتب مثلًا 1-3,7 أو سيبها فاضية.'); st.busy=false; return; }
+    var dpi=parseInt(dpiSel.value,10)||150, type=fmtSel.value, q=type==='image/jpeg'?0.92:undefined;
+    var scale=dpi/72;
+    goBtn.disabled=true; cancelBtn.style.display='inline-block'; zipBtn.style.display='none';
+    bar.style.display='block'; fill.style.width='2%';
+    hideNote();
+    grid.innerHTML=''; pagesCard.style.display='block';
+    pagesTitle.textContent='الصفحات ('+pages.length+')';
+    var total=0, okCount=0, failed=[];
+    try{
+      for (var i=0;i<pages.length;i++){
+        if (st.cancel) break;
+        var num=pages[i];
+        fill.style.width=Math.round((i/pages.length)*100)+'%';
+        show('ok','بصوّر صفحة '+num+' من '+st.count+'…');
+        var canvas=null, blob=null, thumbUrl=null;
+        try{
+          canvas=await renderPage(num, scale);
+          blob=await toBlob(canvas, type, q);
+          var tc=document.createElement('canvas');
+          var k=Math.min(1, 220/canvas.width);
+          tc.width=Math.max(1,Math.floor(canvas.width*k)); tc.height=Math.max(1,Math.floor(canvas.height*k));
+          tc.getContext('2d').drawImage(canvas,0,0,tc.width,tc.height);
+          thumbUrl=tc.toDataURL('image/jpeg',0.6);
+          tc.width=0; tc.height=0;
+        } finally {
+          if (canvas){ canvas.width=0; canvas.height=0; }   // release the page pixels right away
+        }
+        if (!blob) throw new Error('encode failed');
+        var url=URL.createObjectURL(blob);
+        st.urls.push(url);
+        st.out.push({page:num, blob:blob, url:url, ext:(type==='image/png'?'png':'jpg')});
+        total+=blob.size; okCount++;
+        var card=document.createElement('div');
+        card.className='pg';
+        card.innerHTML='<img alt="" src="'+thumbUrl+'"><div class="cap"><span>صفحة '+num+'</span><a href="'+url+'" download="'+st.name+'-page-'+num+'.'+(type==='image/png'?'png':'jpg')+'">تحميل</a></div><div class="cap" style="border-top:1px solid var(--line)">'+fmtBytes(blob.size)+'</div>';
+        grid.appendChild(card);
+        totalSize.textContent='الإجمالي: '+fmtBytes(total);
+      }
+      fill.style.width='100%';
+      if (st.cancel) show('warn','وقفت التحويل. الصفحات اللي خلصت موجودة تحت.');
+      else if (okCount===0) show('err','ماحصلش تحويل لأي صفحة.');
+      else show('ok','خلصت: '+okCount+' صورة · '+fmtBytes(total)+' ('+dpi+' DPI).');
+      if (okCount>0) zipBtn.style.display='inline-block';
+    }catch(err){
+      console.error(err);
+      show('err','حصلت مشكلة في صفحة '+(st.out.length+1)+': '+String((err&&err.message)||err).slice(0,140));
+    } finally {
+      bar.style.display='none';
+      goBtn.disabled=false; cancelBtn.style.display='none';
+      st.busy=false;
+    }
+  }
+
+  // --- ZIP (store only; JPEG/PNG are already compressed) ---
+  var crcTable=(function(){ var t=new Uint32Array(256); for(var n=0;n<256;n++){ var c=n; for(var k=0;k<8;k++) c=(c&1)?(0xEDB88320^(c>>>1)):(c>>>1); t[n]=c>>>0; } return t; })();
+  function crc32(buf){ var c=0xFFFFFFFF; for(var i=0;i<buf.length;i++) c=crcTable[(c^buf[i])&0xFF]^(c>>>8); return (c^0xFFFFFFFF)>>>0; }
+  function makeZip(files){
+    var enc=new TextEncoder(), parts=[], central=[], offset=0;
+    function u16(n){ return new Uint8Array([n&255,(n>>8)&255]); }
+    function u32(n){ return new Uint8Array([n&255,(n>>8)&255,(n>>16)&255,(n>>24)&255]); }
+    files.forEach(function(f){
+      var name=enc.encode(f.name), data=new Uint8Array(f.data), crc=crc32(data);
+      var local=[u32(0x04034b50),u16(20),u16(0),u16(0),u16(0),u16(0),u32(crc),u32(data.length),u32(data.length),u16(name.length),u16(0),name,data];
+      local.forEach(function(p){ parts.push(p); offset+=p.length; });
+      central.push({name:name,crc:crc,size:data.length,off:offset-data.length-name.length-30});
+    });
+    var cdStart=offset, cdLen=0;
+    central.forEach(function(c){
+      var rec=[u32(0x02014b50),u16(20),u16(20),u16(0),u16(0),u16(0),u16(0),u32(c.crc),u32(c.size),u32(c.size),u16(c.name.length),u16(0),u16(0),u16(0),u16(0),u32(0),u32(c.off),c.name];
+      rec.forEach(function(p){ parts.push(p); cdLen+=p.length; });
+    });
+    var end=[u32(0x06054b50),u16(0),u16(0),u16(central.length),u16(central.length),u32(cdLen),u32(cdStart),u16(0)];
+    end.forEach(function(p){ parts.push(p); });
+    return new Blob(parts,{type:'application/zip'});
+  }
+
+  async function downloadZip(){
+    if(!st.out.length) return;
+    zipBtn.disabled=true;
+    try{
+      var files=[];
+      for(var i=0;i<st.out.length;i++){
+        var o=st.out[i];
+        files.push({name:st.name+'-page-'+o.page+'.'+o.ext, data:await o.blob.arrayBuffer()});
+      }
+      var zip=makeZip(files);
+      var url=URL.createObjectURL(zip);
+      var a=document.createElement('a'); a.href=url; a.download=st.name+'-صور.zip';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function(){ URL.revokeObjectURL(url); }, 20000);
+      show('ok','الـ ZIP جاهز: '+st.out.length+' صورة · '+fmtBytes(zip.size));
+    }catch(err){
+      show('err','مش عارف أعمل الـ ZIP: '+String((err&&err.message)||err).slice(0,120));
+    } finally { zipBtn.disabled=false; }
+  }
+
+  drop.addEventListener('click', function(){ picker.click(); });
+  picker.addEventListener('change', function(e){ openPdf(e.target.files&&e.target.files[0]); });
+  ['dragenter','dragover'].forEach(function(ev){ drop.addEventListener(ev,function(e){ e.preventDefault(); drop.classList.add('hot'); }); });
+  ['dragleave','drop'].forEach(function(ev){ drop.addEventListener(ev,function(e){ e.preventDefault(); drop.classList.remove('hot'); }); });
+  drop.addEventListener('drop', function(e){ openPdf(e.dataTransfer.files&&e.dataTransfer.files[0]); });
+  goBtn.addEventListener('click', convert);
+  cancelBtn.addEventListener('click', function(){ st.cancel=true; });
+  zipBtn.addEventListener('click', downloadZip);
+})();
+</script>
+</body>
+</html>
