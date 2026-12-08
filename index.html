@@ -281,6 +281,9 @@
     hideNote();
     result.classList.remove('show');
     var t0 = performance.now();
+    var watchdog = setTimeout(function(){
+      if (st.busy) show('warn','التكبير واخد وقت أطول من المتوقع. لو الشريط واقف مش بيتحرك، جرّب صورة أصغر أو متصفح تاني (Chrome) واضغط "صورة تانية".');
+    }, 120000);
     try {
       setProgress(0, 'بنجهّز الموديل…');
       var up = await getUpscaler(st.scale);
@@ -314,6 +317,7 @@
       }
       bar.classList.remove('show');
     } finally {
+      clearTimeout(watchdog);
       st.busy = false;
       goBtn.disabled = false;
     }
