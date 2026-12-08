@@ -91,9 +91,10 @@
   footer{max-width:720px;margin:22px auto 0;color:var(--muted);font-size:12.5px;text-align:center;line-height:1.8}
   footer a{color:var(--muted)}
   .badge{display:inline-block;background:#eef2ff;color:#3730a3;border-radius:99px;padding:3px 10px;font-size:12px;margin-bottom:10px}
-  .hint{font-size:12.5px;color:var(--muted);margin-top:8px;line-height:1.55}
-  .seg.eng{margin-top:10px}
-  .seg.eng button{font-size:14px}
+  .hint{font-size:12.5px;color:var(--muted);margin-top:10px;line-height:1.6}
+  .seg.eng{margin-top:16px;gap:10px}
+  .seg.eng button{flex:1 1 0;min-height:62px;padding:10px 8px;font-size:15px;line-height:1.35;white-space:normal}
+  .seg.eng button small{display:block;margin-top:5px;font-size:12px;line-height:1.4}
   .cancel{display:none;margin-top:10px;width:100%;padding:10px;border-radius:12px;border:1px solid var(--line);background:#fff;color:var(--muted);font:inherit;font-size:14px;cursor:pointer}
   .cancel.show{display:block}
 </style>
@@ -119,14 +120,9 @@
       <div class="meta"><b id="fname"></b><span id="fdims"></span></div>
     </div>
 
-    <div class="seg" id="seg">
-      <button data-scale="2" class="on">٢× <small>أسرع</small></button>
-      <button data-scale="4">٤× <small>أكبر وأبطأ</small></button>
-    </div>
-
     <div class="seg eng" id="eng">
-      <button data-eng="best" class="on">أعلى جودة <small>Real-ESRGAN x4plus</small></button>
-      <button data-eng="fast">أسرع <small>موديل أخف</small></button>
+      <button data-eng="fast">أسرع <small>موديل أخف · 2×</small></button>
+      <button data-eng="best" class="on">أعلى جودة <small>Real-ESRGAN x4plus · 4×</small></button>
     </div>
     <div class="hint" id="engNote"></div>
 
@@ -165,6 +161,6 @@
   </footer>
 </div>
 
-<script src="app.js?v=7"></script>
+<script src="app.js?v=8"></script>
 </body>
 </html>
