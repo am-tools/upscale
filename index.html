@@ -91,6 +91,11 @@
   footer{max-width:720px;margin:22px auto 0;color:var(--muted);font-size:12.5px;text-align:center;line-height:1.8}
   footer a{color:var(--muted)}
   .badge{display:inline-block;background:#eef2ff;color:#3730a3;border-radius:99px;padding:3px 10px;font-size:12px;margin-bottom:10px}
+  .hint{font-size:12.5px;color:var(--muted);margin-top:8px;line-height:1.55}
+  .seg.eng{margin-top:10px}
+  .seg.eng button{font-size:14px}
+  .cancel{display:none;margin-top:10px;width:100%;padding:10px;border-radius:12px;border:1px solid var(--line);background:#fff;color:var(--muted);font:inherit;font-size:14px;cursor:pointer}
+  .cancel.show{display:block}
 </style>
 </head>
 <body>
@@ -119,10 +124,16 @@
       <button data-scale="4">٤× <small>أكبر وأبطأ</small></button>
     </div>
 
-    <label class="opt"><input type="checkbox" id="sharpen" checked> زيادة الحدّة والوضوح بعد التكبير (موصى بيها)</label>
+    <div class="seg eng" id="eng">
+      <button data-eng="best" class="on">أعلى جودة <small>Real-ESRGAN x4plus</small></button>
+      <button data-eng="fast">أسرع <small>موديل أخف</small></button>
+    </div>
+    <div class="hint" id="engNote"></div>
+
+    <label class="opt"><input type="checkbox" id="sharpen"> زيادة حدّة خفيفة بعد التكبير (اختياري — بيزوّد الإحساس بالرسمة، سيبها فاضية لو عايز نتيجة طبيعية)</label>
     <button class="go" id="go" disabled>كبّر الصورة</button>
 
-    <div class="bar" id="bar"><div class="track"><div class="fill" id="fill"></div></div><div class="lbl" id="lbl"></div></div>
+    <div class="bar" id="bar"><div class="track"><div class="fill" id="fill"></div></div><div class="lbl" id="lbl"></div><button class="cancel" id="cancel">إلغاء</button></div>
     <div class="note" id="note"></div>
   </div>
 
@@ -149,359 +160,11 @@
 
   <footer>
     التكبير بيحصل على جهازك بالكامل، مفيش رفع ولا تسجيل. النتائج أحسن مع الصور الصغيرة والقديمة والوجوه،
-    وممكن تبان مرسومة شوية في التفاصيل الكتير (زي الشجر أو الكتابة الصغيرة).<br>
-    الموديل: <b>Real-ESRGAN</b> (general-x4v3) شغّال بمحرك <a href="https://onnxruntime.ai/" target="_blank" rel="noopener">ONNX Runtime Web</a> — مفتوح المصدر (BSD-3 / MIT).
+    وأحسن نتيجة في تفاصيل البشرة والشعر بتيجي من وضع «أعلى جودة».<br>
+    الموديلات: <b>Real-ESRGAN x4plus</b> و <b>realesr-general-x4v3</b> شغّالين بمحرك <a href="https://onnxruntime.ai/" target="_blank" rel="noopener">ONNX Runtime Web</a> — مفتوح المصدر (BSD-3 / MIT).
   </footer>
 </div>
 
-<script>
-(function(){
-  'use strict';
-  var $ = function(id){ return document.getElementById(id); };
-  var drop=$('drop'), picker=$('picker'), fileInfo=$('fileInfo'), thumb=$('thumb'), fname=$('fname'), fdims=$('fdims');
-  var goBtn=$('go'), bar=$('bar'), fill=$('fill'), lbl=$('lbl'), note=$('note'), result=$('result');
-  var afterC=$('afterCanvas'), beforeC=$('beforeCanvas'), tabs=$('tabs'), dlJpg=$('dlJpg'), dlPng=$('dlPng'), again=$('again');
-  var seg=$('seg'), cmp=$('cmp'), cmpBefore=$('cmpBefore'), cmpAfter=$('cmpAfter'), sharpenChk=$('sharpen');
-
-  var isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
-  // Real-ESRGAN works at 4x internally, so the input budget is small.
-  var LIMIT = isIOS ? {px:600000, dim:1000} : {px:1600000, dim:1400};
-
-  var st = {file:null, src:null, w:0, h:0, scale:2, busy:false, outW:0, outH:0, urlJpg:null, urlPng:null};
-
-  function show(kind, msg){ note.className='note show '+kind; note.innerHTML=msg; }
-  function hideNote(){ note.className='note'; note.textContent=''; }
-  function fmtBytes(n){ return n>1048576 ? (n/1048576).toFixed(1)+' ميجا' : Math.round(n/1024)+' كيلو'; }
-
-  // --- libraries ------------------------------------------------------------
-  var ORT_JS = ['https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.min.js',
-                'https://unpkg.com/onnxruntime-web@1.31.1/dist/ort.min.js'];
-  var ORT_BASE = ['https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/',
-                  'https://unpkg.com/onnxruntime-web@1.31.1/dist/'];
-  var MODEL_URLS = [
-    'https://huggingface.co/vlad-grig/realesr-general-x4v3-onnx/resolve/main/onnx/model.onnx',
-    'https://huggingface.co/CoderViking/realesr-general-x4v3-onnx/resolve/main/realesr-general-x4v3.onnx'
-  ];
-
-  function loadScript(urls){
-    return new Promise(function(res, rej){
-      var i = 0;
-      function next(){
-        if (i >= urls.length) { rej(new Error('library load failed')); return; }
-        var s = document.createElement('script');
-        s.src = urls[i++];
-        s.onload = function(){ res(); };
-        s.onerror = function(){ next(); };
-        document.head.appendChild(s);
-      }
-      next();
-    });
-  }
-
-  var sessionP = null;
-  function getSession(onNote){
-    if (sessionP) return sessionP;
-    sessionP = (async function(){
-      await loadScript(ORT_JS);
-      ort.env.wasm.wasmPaths = ORT_BASE[0];
-      ort.env.wasm.numThreads = 1;
-      ort.env.logLevel = 'error';
-      var lastErr = null;
-      for (var i = 0; i < MODEL_URLS.length; i++) {
-        try {
-          if (onNote) onNote(i === 0 ? 'بنحمّل موديل Real-ESRGAN (٤.٨ ميجا، أول مرة بس)…' : 'بنحمّل الموديل من مصدر تاني…');
-          return await ort.InferenceSession.create(MODEL_URLS[i], {
-            executionProviders: ['wasm'], graphOptimizationLevel: 'all'
-          });
-        } catch (e) { lastErr = e; }
-      }
-      sessionP = null;
-      throw lastErr || new Error('model load failed');
-    })();
-    return sessionP;
-  }
-
-  // --- Real-ESRGAN tiled inference -----------------------------------------
-  async function upscaleTiled(srcCanvas, onProgress){
-    var w = srcCanvas.width, h = srcCanvas.height, S = 4, TILE = 160, M = 12;
-    var srcData = srcCanvas.getContext('2d').getImageData(0, 0, w, h).data;
-    var out = document.createElement('canvas');
-    out.width = w * S; out.height = h * S;
-    var octx = out.getContext('2d');
-    var imgData = octx.createImageData(w * S, h * S);
-    var od = imgData.data;
-    var tileC = document.createElement('canvas');
-    var tctx = tileC.getContext('2d');
-    var xs = [], ys = [], x, y;
-    for (x = 0; x < w; x += TILE) xs.push(x);
-    for (y = 0; y < h; y += TILE) ys.push(y);
-    var total = xs.length * ys.length, done = 0;
-    var sess = await getSession();
-    for (var yi = 0; yi < ys.length; yi++) {
-      for (var xi = 0; xi < xs.length; xi++) {
-        var x0 = xs[xi], y0 = ys[yi];
-        var x1 = Math.min(x0 + TILE, w), y1 = Math.min(y0 + TILE, h);
-        var tx0 = Math.max(0, x0 - M), ty0 = Math.max(0, y0 - M);
-        var tx1 = Math.min(w, x1 + M), ty1 = Math.min(h, y1 + M);
-        var tw = tx1 - tx0, th = ty1 - ty0;
-        var inp = new Float32Array(3 * tw * th);
-        var plane = tw * th;
-        for (var yy = 0; yy < th; yy++) {
-          for (var xx = 0; xx < tw; xx++) {
-            var si = ((ty0 + yy) * w + (tx0 + xx)) * 4;
-            var pi = yy * tw + xx;
-            inp[pi] = srcData[si] / 255;
-            inp[plane + pi] = srcData[si + 1] / 255;
-            inp[2 * plane + pi] = srcData[si + 2] / 255;
-          }
-        }
-        var feeds = {};
-        feeds[sess.inputNames[0]] = new ort.Tensor('float32', inp, [1, 3, th, tw]);
-        var res = await sess.run(feeds);
-        var o = res[sess.outputNames[0]].data;
-        var ow = tw * S, oh = th * S, opl = ow * oh;
-        var ox0 = (x0 - tx0) * S, oy0 = (y0 - ty0) * S;
-        var cw = (x1 - x0) * S, ch = (y1 - y0) * S;
-        tileC.width = cw; tileC.height = ch;
-        var tdata = tctx.createImageData(cw, ch);
-        var td = tdata.data;
-        for (var ry = 0; ry < ch; ry++) {
-          for (var rx = 0; rx < cw; rx++) {
-            var oi = (oy0 + ry) * ow + (ox0 + rx);
-            var di = (ry * cw + rx) * 4;
-            var r = o[oi] * 255, g = o[opl + oi] * 255, b = o[2 * opl + oi] * 255;
-            td[di] = r < 0 ? 0 : (r > 255 ? 255 : r);
-            td[di + 1] = g < 0 ? 0 : (g > 255 ? 255 : g);
-            td[di + 2] = b < 0 ? 0 : (b > 255 ? 255 : b);
-            td[di + 3] = 255;
-          }
-        }
-        tctx.putImageData(tdata, 0, 0);
-        var destX = x0 * S, destY = y0 * S;
-        var di2 = (destY * (w * S) + destX) * 4;
-        for (var py = 0; py < ch; py++) {
-          var srcRow = py * cw * 4;
-          var dstRow = di2 + py * (w * S) * 4;
-          for (var px2 = 0; px2 < cw * 4; px2++) od[dstRow + px2] = td[srcRow + px2];
-        }
-        done++;
-        onProgress(done / total);
-        await new Promise(function(r){ setTimeout(r, 0); });
-      }
-    }
-    octx.putImageData(imgData, 0, 0);
-    return out;
-  }
-
-  // --- sharpening (unsharp mask) ------------------------------------------
-  function unsharp(canvas, amount){
-    if (!(amount > 0)) return;
-    var ctx = canvas.getContext('2d');
-    var w = canvas.width, h = canvas.height;
-    var img = ctx.getImageData(0, 0, w, h);
-    var d = img.data;
-    var tmp = new Uint8ClampedArray(d.length);
-    var x, y, c, i, l, r;
-    for (y = 0; y < h; y++) {
-      var row = y * w * 4;
-      for (x = 0; x < w; x++) {
-        i = row + x * 4;
-        l = x > 0 ? i - 4 : i;
-        r = x < w - 1 ? i + 4 : i;
-        for (c = 0; c < 3; c++) tmp[i + c] = (d[l + c] + d[i + c] + d[r + c]) / 3;
-        tmp[i + 3] = 255;
-      }
-    }
-    for (y = 0; y < h; y++) {
-      var row2 = y * w * 4;
-      var up = y > 0 ? row2 - w * 4 : row2;
-      var dn = y < h - 1 ? row2 + w * 4 : row2;
-      for (x = 0; x < w; x++) {
-        i = row2 + x * 4;
-        for (c = 0; c < 3; c++) {
-          var bb = (tmp[up + x * 4 + c] + tmp[i + c] + tmp[dn + x * 4 + c]) / 3;
-          var v = d[i + c] + amount * (d[i + c] - bb);
-          d[i + c] = v < 0 ? 0 : (v > 255 ? 255 : v);
-        }
-      }
-    }
-    ctx.putImageData(img, 0, 0);
-  }
-
-  // --- 100% crop comparison ------------------------------------------------
-  function renderCompare(){
-    if (!st.outW) return;
-    var cw = Math.min(300, st.outW), ch = Math.min(300, st.outH);
-    cmpBefore.width = cw; cmpBefore.height = ch;
-    cmpAfter.width = cw; cmpAfter.height = ch;
-    var sx = Math.floor((st.outW - cw) / 2), sy = Math.floor((st.outH - ch) / 2);
-    cmpAfter.getContext('2d').drawImage(afterC, sx, sy, cw, ch, 0, 0, cw, ch);
-    var g = cmpBefore.getContext('2d');
-    g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
-    g.drawImage(st.src, sx / st.scale, sy / st.scale, cw / st.scale, ch / st.scale, 0, 0, cw, ch);
-    cmp.classList.add('show');
-  }
-
-  // --- picking a file ------------------------------------------------------
-  function drawSource(bitmapOrImg, w, h){
-    var c = document.createElement('canvas');
-    c.width = w; c.height = h;
-    c.getContext('2d').drawImage(bitmapOrImg, 0, 0, w, h);
-    return c;
-  }
-  async function acceptFile(file){
-    if (!file) return;
-    if (!/^image\//.test(file.type) && !/\.(jpe?g|png|webp|heic|heif)$/i.test(file.name || '')) {
-      show('err', 'الملف ده مش صورة. اختار صورة JPG أو PNG.');
-      return;
-    }
-    hideNote();
-    result.classList.remove('show');
-    cmp.classList.remove('show');
-    var w, h, src;
-    try {
-      if (window.createImageBitmap) {
-        try { var bmp = await createImageBitmap(file, {imageOrientation:'from-image'}); w=bmp.width; h=bmp.height; src=drawSource(bmp,w,h); bmp.close && bmp.close(); }
-        catch(e){ var bmp2 = await createImageBitmap(file); w=bmp2.width; h=bmp2.height; src=drawSource(bmp2,w,h); bmp2.close && bmp2.close(); }
-      } else {
-        var url = URL.createObjectURL(file);
-        var img = await new Promise(function(res,rej){ var i=new Image(); i.onload=function(){res(i);}; i.onerror=rej; i.src=url; });
-        w=img.naturalWidth; h=img.naturalHeight; src=drawSource(img,w,h);
-        URL.revokeObjectURL(url);
-      }
-    } catch(err) {
-      show('err', 'مش عارف أفتح الصورة دي. لو جاية من الآيفون بصيغة HEIC، حوّلها لـ JPG الأول.');
-      return;
-    }
-    st.file=file; st.src=src; st.w=w; st.h=h;
-    fname.textContent = file.name || 'صورة';
-    fdims.textContent = w + ' × ' + h + ' بكسل · ' + fmtBytes(file.size);
-    thumb.src = src.toDataURL('image/jpeg', 0.7);
-    fileInfo.classList.add('show');
-    checkSize();
-  }
-
-  function checkSize(){
-    if (!st.src) { goBtn.disabled = true; return; }
-    var px = st.w * st.h;
-    if (px > LIMIT.px || Math.max(st.w, st.h) > LIMIT.dim) {
-      var side = Math.floor(Math.sqrt(LIMIT.px));
-      show('warn', 'الصورة دي كبيرة على الموقع: الموديل بيشتغل ٤× جوه، فأقصى مقاس للصورة الأصلية هنا حوالي ' + side + ' بكسل في الضلع. صغّرها شوية وجرب تاني.');
-      goBtn.disabled = true;
-    } else {
-      hideNote();
-      goBtn.disabled = false;
-    }
-  }
-
-  // --- run -----------------------------------------------------------------
-  function setProgress(p, msg){
-    bar.classList.add('show');
-    fill.style.width = Math.round(p * 100) + '%';
-    lbl.textContent = msg || ('شغّال… ' + Math.round(p * 100) + '%');
-  }
-  async function run(){
-    if (!st.src || st.busy) return;
-    st.busy = true; goBtn.disabled = true;
-    hideNote();
-    result.classList.remove('show');
-    cmp.classList.remove('show');
-    var t0 = performance.now();
-    var watchdog = setTimeout(function(){
-      if (st.busy) show('warn', 'التكبير واخد وقت أطول من المتوقع. سيب التاب مفتوح؛ لو الشريط واقف خالص جرّب صورة أصغر.');
-    }, 180000);
-    try {
-      setProgress(0.01, 'بنجهّز الموديل…');
-      await getSession(function(msg){ setProgress(0.02, msg); });
-      setProgress(0.03, 'بنكبّر… ده بياخد وقت حسب حجم الصورة');
-      var big = await upscaleTiled(st.src, function(rate){
-        setProgress(0.03 + rate * 0.9, 'بنكبّر… ' + Math.round(rate * 100) + '%');
-      });
-      var outW = st.w * st.scale, outH = st.h * st.scale;
-      afterC.width = outW; afterC.height = outH;
-      var actx = afterC.getContext('2d');
-      actx.imageSmoothingEnabled = true; actx.imageSmoothingQuality = 'high';
-      actx.drawImage(big, 0, 0, big.width, big.height, 0, 0, outW, outH);
-      st.outW = outW; st.outH = outH;
-      if (sharpenChk.checked) unsharp(afterC, 0.35);
-      renderCompare();
-      var secs = ((performance.now() - t0) / 1000).toFixed(1);
-      setProgress(1, 'خلصت في ' + secs + ' ثانية');
-      await makeDownloads();
-      result.classList.add('show');
-      result.scrollIntoView({behavior:'smooth', block:'start'});
-      show('ok', 'النتيجة: ' + outW + ' × ' + outH + ' بكسل (كانت ' + st.w + ' × ' + st.h + '). قارن في مربع المقارنة تحت.');
-    } catch(err) {
-      console.error(err);
-      var msg = String((err && err.message) || err);
-      if (/memory|allocation|range|offset/i.test(msg)) {
-        show('err', 'الجهاز ماقدرش يكمل الصورة دي (الذاكرة قربت تخلص). جرّب صورة أصغر.');
-      } else {
-        show('err', 'حصلت مشكلة وأنا بكبّر: ' + msg.slice(0, 160));
-      }
-      bar.classList.remove('show');
-    } finally {
-      clearTimeout(watchdog);
-      st.busy = false;
-      goBtn.disabled = false;
-    }
-  }
-
-  function canvasBlob(canvas, type, q){
-    return new Promise(function(res, rej){
-      try { canvas.toBlob(function(b){ b ? res(b) : rej(new Error('encode failed')); }, type, q); }
-      catch(e){ rej(e); }
-    });
-  }
-  async function makeDownloads(){
-    var base = ((st.file && st.file.name) || 'image').replace(/\.[^.]+$/, '').slice(0, 60);
-    try {
-      var jpg = await canvasBlob(afterC, 'image/jpeg', 0.95);
-      if (st.urlJpg) URL.revokeObjectURL(st.urlJpg);
-      st.urlJpg = URL.createObjectURL(jpg);
-      dlJpg.href = st.urlJpg; dlJpg.download = base + '-' + st.scale + 'x.jpg';
-    } catch(e){ dlJpg.removeAttribute('href'); }
-    try {
-      var png = await canvasBlob(afterC, 'image/png');
-      if (st.urlPng) URL.revokeObjectURL(st.urlPng);
-      st.urlPng = URL.createObjectURL(png);
-      dlPng.href = st.urlPng; dlPng.download = base + '-' + st.scale + 'x.png';
-    } catch(e){ dlPng.removeAttribute('href'); }
-  }
-
-  // --- wiring --------------------------------------------------------------
-  picker.addEventListener('change', function(e){ acceptFile(e.target.files && e.target.files[0]); });
-  ['dragenter','dragover'].forEach(function(ev){ drop.addEventListener(ev, function(e){ e.preventDefault(); drop.classList.add('hot'); }); });
-  ['dragleave','drop'].forEach(function(ev){ drop.addEventListener(ev, function(e){ e.preventDefault(); drop.classList.remove('hot'); }); });
-  drop.addEventListener('drop', function(e){ var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]; acceptFile(f); });
-  seg.addEventListener('click', function(e){
-    var b = e.target.closest('button[data-scale]'); if (!b) return;
-    st.scale = parseInt(b.dataset.scale, 10);
-    Array.prototype.forEach.call(seg.querySelectorAll('button'), function(x){ x.classList.toggle('on', x === b); });
-    result.classList.remove('show'); checkSize();
-  });
-  tabs.addEventListener('click', function(e){
-    var b = e.target.closest('button[data-view]'); if (!b) return;
-    var view = b.dataset.view;
-    Array.prototype.forEach.call(tabs.querySelectorAll('button'), function(x){ x.classList.toggle('on', x === b); });
-    if (view === 'before' && !beforeC.width) {
-      beforeC.width = st.outW; beforeC.height = st.outH;
-      var ctx = beforeC.getContext('2d');
-      ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(st.src, 0, 0, st.outW, st.outH);
-    }
-    afterC.style.display = view === 'after' ? 'block' : 'none';
-    beforeC.style.display = view === 'before' ? 'block' : 'none';
-  });
-  goBtn.addEventListener('click', run);
-  again.addEventListener('click', function(){
-    picker.value = ''; st.file = null; st.src = null;
-    fileInfo.classList.remove('show'); result.classList.remove('show'); cmp.classList.remove('show');
-    hideNote(); bar.classList.remove('show'); goBtn.disabled = true;
-    window.scrollTo({top:0, behavior:'smooth'});
-  });
-})();
-
-</script>
+<script src="app.js"></script>
 </body>
 </html>
