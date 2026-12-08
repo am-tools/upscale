@@ -60,7 +60,6 @@
                   'https://unpkg.com/onnxruntime-web@1.31.1/dist/'];
 
   function loadScript(urls){
-    var THR = threadCount(n);
     return new Promise(function(res, rej){
       var i = 0;
       function next(){
@@ -91,6 +90,7 @@
   }
 
   function initWorkers(eng, n, onNote){
+    var THR = threadCount(n);
     if (onNote) onNote('بنجهّز ' + n + ' مسارات شغل وبنحمّل الموديل (' + eng.mb + '، أول مرة بس)…');
     return new Promise(function(res, rej){
       var list = [], ready = 0, failed = false;
