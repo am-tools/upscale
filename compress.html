@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ضغط الصور · AM Tools</title>
+<meta name="description" content="اضغط صورك من غير ما تبان مبكسلة. كل حاجة على جهازك، مفيش رفع لأي سيرفر.">
+<style>
+  :root{--bg:#f4f6f9;--card:#fff;--ink:#0f1f3d;--muted:#63708a;--line:#e3e8f0;--ok:#0f9d6e;--warn:#b46b00;--err:#c0392b}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;line-height:1.6}
+  .wrap{max-width:760px;margin:0 auto;padding:18px 16px 60px}
+  h1{font-size:22px;margin:8px 0 4px}
+  .sub{color:var(--muted);font-size:14px;margin:0 0 18px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:14px}
+  .drop{border:2px dashed #c9d3e4;border-radius:14px;padding:26px 14px;text-align:center;color:var(--muted);cursor:pointer}
+  .drop.hot{border-color:var(--ok);background:#f2fbf7}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  label{font-size:14px;color:var(--muted)}
+  select{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink)}
+  button{font:inherit;border:0;border-radius:12px;padding:11px 16px;background:var(--ink);color:#fff;cursor:pointer}
+  button:disabled{opacity:.45;cursor:default}
+  button.ghost{background:#eef2f8;color:var(--ink)}
+  button.ok{background:var(--ok)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-top:12px}
+  .it{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#fafbfd}
+  .it .thumb{width:100%;height:110px;object-fit:cover;display:block;background:#eef1f6}
+  .it .cap{font-size:12px;color:var(--muted);padding:7px 9px;line-height:1.45}
+  .it .cap b{color:var(--ink);font-weight:600;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:ltr;text-align:right}
+  .it a{color:var(--ok);text-decoration:none;font-weight:600;font-size:13px}
+  .saved{color:var(--ok);font-weight:600}
+  .same{color:var(--warn)}
+  .bar{height:8px;background:#e9eef6;border-radius:99px;overflow:hidden;margin-top:10px}
+  .bar>i{display:block;height:100%;width:0;background:var(--ok);transition:width .2s}
+  .note{font-size:14px;margin-top:10px;padding:10px 12px;border-radius:12px;display:none}
+  .note.show{display:block}
+  .note.ok{background:#eefaf4;color:#0b6b4b}
+  .note.warn{background:#fff7e8;color:var(--warn)}
+  .note.err{background:#fdeeec;color:var(--err)}
+  .foot{color:var(--muted);font-size:13px;text-align:center;margin-top:18px}
+  .foot a{color:var(--ok)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>ضغط الصور <span style="font-size:14px;color:var(--muted);font-weight:500">· AM Tools</span></h1>
+  <p class="sub">اختار صورة أو أكتر، وهنقلّل حجمها من غير ما تبان مبكسلة. كل حاجة بتحصل على جهازك — مفيش رفع لأي سيرفر.</p>
+
+  <div class="card">
+    <div class="drop" id="drop">
+      <div id="dropText">دوس هنا أو اسحب صور (ممكن أكتر من صورة)</div>
+      <input type="file" id="picker" accept="image/*" multiple hidden>
+    </div>
+    <div class="row" style="margin-top:14px">
+      <div><label for="level">مستوى الضغط</label><br>
+        <select id="level">
+          <option value="smaller">توفير أكبر · جودة أقل شوية</option>
+          <option value="balanced" selected>متوازن · الأنسب</option>
+          <option value="high">أعلى جودة · توفير أقل</option>
+        </select>
+      </div>
+      <div><label for="fmt">الصيغة</label><br>
+        <select id="fmt">
+          <option value="auto" selected>تلقائي (JPG للصور، PNG للشفافية)</option>
+          <option value="image/jpeg">JPG</option>
+          <option value="image/webp">WebP</option>
+        </select>
+      </div>
+      <div><label for="maxdim">أقصى طول للصورة</label><br>
+        <select id="maxdim">
+          <option value="0" selected>بدون تصغير</option>
+          <option value="2560">2560 بكسل</option>
+          <option value="1920">1920 بكسل</option>
+          <option value="1280">1280 بكسل</option>
+        </select>
+      </div>
+    </div>
+    <div class="row" style="margin-top:14px">
+      <button id="go" disabled>اضغط الصور</button>
+      <button id="clear" class="ghost">مسح</button>
+      <button id="zip" class="ok" style="display:none">تحميل الكل ZIP</button>
+    </div>
+    <div class="bar" id="bar" style="display:none"><i id="fill"></i></div>
+    <div class="note" id="note"></div>
+  </div>
+
+  <div class="card" id="resCard" style="display:none">
+    <div class="row" style="justify-content:space-between">
+      <strong id="resTitle">النتيجة</strong>
+      <span id="resTotal" class="sub" style="margin:0"></span>
+    </div>
+    <div class="grid" id="grid"></div>
+  </div>
+
+  <p class="foot">بيشتغل صورة صورة، فمفيش صور كبيرة بتقفل المتصفح. <a href="index.html">رجوع</a></p>
+</div>
+
+<script>
+(function(){
+  'use strict';
+  var $=function(id){return document.getElementById(id);};
+  var picker=$('picker'), drop=$('drop'), dropText=$('dropText'), goBtn=$('go'), clearBtn=$('clear'),
+      zipBtn=$('zip'), bar=$('bar'), fill=$('fill'), note=$('note'), grid=$('grid'),
+      resCard=$('resCard'), resTitle=$('resTitle'), resTotal=$('resTotal'),
+      levelSel=$('level'), fmtSel=$('fmt'), maxSel=$('maxdim');
+
+  var Q={smaller:0.62, balanced:0.80, high:0.90};
+  var st={files:[], out:[], urls:[], busy:false, cancel:false};
+
+  function show(kind,msg){ note.className='note show '+kind; note.textContent=msg; }
+  function hideNote(){ note.className='note'; note.textContent=''; }
+  function fmtBytes(n){ return n>=1048576 ? (n/1048576).toFixed(2)+' ميجا' : Math.round(n/1024)+' كيلو'; }
+  function pct(before,after){ if(!before) return 0; return Math.max(0, Math.round((1-after/before)*100)); }
+  function extFor(type){ return type==='image/png'?'png':(type==='image/webp'?'webp':'jpg'); }
+  // حفظ في صور الموبايل عبر Web Share API (آيفون بيعرض "حفظ في الصور" في الشيت)
+  var SHARE_OK=(function(){
+    try{
+      if(!navigator.canShare || !navigator.share) return false;
+      var probe=new File([new Blob([new Uint8Array([137,80,78,71])],{type:'image/png'})],'t.png',{type:'image/png'});
+      return navigator.canShare({files:[probe]});
+    }catch(e){ return false; }
+  })();
+  async function saveToPhotos(blob,name){
+    try{
+      await navigator.share({files:[new File([blob],name,{type:blob.type||'image/jpeg'})]});
+    }catch(err){
+      if(err && err.name==='AbortError') return;
+      show('warn','المتصفح ده مش بيدعم الحفظ في الصور. استخدم زرار التحميل.');
+    }
+  }
+  function baseName(name){ return String(name||'image').replace(/\.[^.]+$/,''); }
+
+  function clearResults(){
+    st.urls.forEach(function(u){ try{ URL.revokeObjectURL(u); }catch(e){} });
+    st.urls=[]; st.out=[]; grid.innerHTML=''; resCard.style.display='none'; resTotal.textContent='';
+    zipBtn.style.display='none';
+  }
+
+  function addFiles(list){
+    var added=0;
+    for(var i=0;i<list.length;i++){
+      var f=list[i];
+      if(!f || !/^image\//.test(f.type||'')) continue;
+      st.files.push(f); added++;
+    }
+    if(added){
+      dropText.textContent = st.files.length+' صورة جاهزة — دوس هنا تزيد صور تانية';
+      goBtn.disabled=false;
+      hideNote();
+    } else if(list && list.length){
+      show('err','الملفات دي مش صور. جرّب JPG أو PNG أو HEIC من الكاميرا.');
+    }
+  }
+
+  function toBlob(canvas,type,q){
+    return new Promise(function(res,rej){
+      canvas.toBlob(function(b){ b?res(b):rej(new Error('encode failed')); }, type, q);
+    });
+  }
+
+  async function hasAlpha(bmp){
+    try{
+      var s=Math.min(1,72/Math.max(bmp.width,bmp.height));
+      var c=document.createElement('canvas');
+      c.width=Math.max(1,Math.round(bmp.width*s)); c.height=Math.max(1,Math.round(bmp.height*s));
+      var x=c.getContext('2d'); x.drawImage(bmp,0,0,c.width,c.height);
+      var d=x.getImageData(0,0,c.width,c.height).data;
+      for(var i=3;i<d.length;i+=4){ if(d[i]<250) return true; }
+    }catch(e){}
+    return false;
+  }
+
+  // One image at a time, bitmaps and canvases released before the next one.
+  async function processOne(file,opts){
+    var bmp;
+    try{
+      bmp = await createImageBitmap(file,{imageOrientation:'from-image'});
+    }catch(e1){
+      try{ bmp = await createImageBitmap(file); }
+      catch(e2){ throw new Error('مش عارف أقرا الصورة دي'); }
+    }
+    var w=bmp.width, h=bmp.height;
+    var scale=1;
+    if(opts.maxdim>0 && Math.max(w,h)>opts.maxdim) scale=opts.maxdim/Math.max(w,h);
+    var MAXPIX=24e6;
+    if(w*h*scale*scale>MAXPIX) scale=Math.sqrt(MAXPIX/(w*h));
+    var tw=Math.max(1,Math.round(w*scale)), th=Math.max(1,Math.round(h*scale));
+
+    var alpha=false;
+    if(opts.fmt==='auto' || opts.fmt==='image/png'){
+      alpha = await hasAlpha(bmp);
+    }
+    var type = opts.fmt==='auto' ? (alpha?'image/png':'image/jpeg') : opts.fmt;
+
+    var c=document.createElement('canvas'); c.width=tw; c.height=th;
+    var ctx=c.getContext('2d');
+    if(type!=='image/png'){ ctx.fillStyle='#ffffff'; ctx.fillRect(0,0,tw,th); }
+    ctx.imageSmoothingEnabled=true; ctx.imageSmoothingQuality='high';
+    ctx.drawImage(bmp,0,0,tw,th);
+    try{ bmp.close && bmp.close(); }catch(e){}
+
+    var best=null, bestQ=0, typeNote='';
+    if(type==='image/png'){
+      best=await toBlob(c,'image/png');
+    } else {
+      var qs=[]; for(var q=opts.q; q>=0.40; q-=0.1) qs.push(Math.round(q*100)/100);
+      for(var i=0;i<qs.length;i++){
+        var b=await toBlob(c,type,qs[i]);
+        if(b.type!==type){ // browser can't encode this format, fall back to JPEG
+          type='image/jpeg'; typeNote='المتصفح مش بيدعم الصيغة دي، عملناها JPG. ';
+          b=await toBlob(c,'image/jpeg',qs[i]);
+        }
+        best=b; bestQ=qs[i];
+        if(b.size <= file.size*0.90) break;
+      }
+    }
+
+    var scaled = scale<0.999;
+    var outType=best.type||type;
+    var saved=file.size-best.size;
+    var keepOriginal = saved<=0 && !scaled;
+    var blob = keepOriginal ? file : best;
+    var outName = baseName(file.name)+'-مضغوط.'+extFor(keepOriginal?(file.type||'image/jpeg'):outType);
+
+    return {
+      name:file.name, outName:outName, blob:blob, before:file.size, after:blob.size,
+      w:w, h:h, tw:tw, th:th, scaled:scaled, keptOriginal:keepOriginal,
+      quality:bestQ, typeNote:typeNote
+    };
+  }
+
+  async function run(){
+    if(!st.files.length || st.busy) return;
+    clearResults();
+    st.busy=true; st.cancel=false;
+    goBtn.disabled=true; clearBtn.disabled=true;
+    bar.style.display='block'; fill.style.width='0%';
+    var opts={q:Q[levelSel.value]||0.8, fmt:fmtSel.value, maxdim:parseInt(maxSel.value,10)||0};
+    var total=st.files.length, done=0, failed=0;
+
+    for(var i=0;i<st.files.length;i++){
+      if(st.cancel) break;
+      var file=st.files[i];
+      try{
+        var r=await processOne(file,opts);
+        st.out.push(r);
+        renderItem(r);
+      }catch(err){
+        failed++;
+        renderFail(file, String((err&&err.message)||err).slice(0,90));
+      }
+      done++;
+      fill.style.width=Math.round(done/total*100)+'%';
+      show('warn','شغّال… '+done+' من '+total);
+      await new Promise(function(r){ setTimeout(r,0); });
+    }
+
+    bar.style.display='none';
+    goBtn.disabled=false; clearBtn.disabled=false;
+    st.busy=false;
+
+    if(!st.out.length){
+      show('err', st.cancel?'اتلغى.':'مقدرتش أضغط الصور دي.');
+      return;
+    }
+    var before=0, after=0;
+    st.out.forEach(function(o){ before+=o.before; after+=o.after; });
+    var p=pct(before,after);
+    resCard.style.display='block';
+    resTitle.textContent='الصور ('+st.out.length+')';
+    resTotal.textContent='قبل '+fmtBytes(before)+' · بعد '+fmtBytes(after)+' · وفّرت '+p+'%';
+    zipBtn.style.display='inline-block';
+    var msg='خلصت: '+st.out.length+' صورة · '+fmtBytes(before)+' ← '+fmtBytes(after)+' (وفّرت '+p+'%)';
+    if(failed) msg+=' · '+failed+' صورة مش اتضغطت';
+    show(p>0?'ok':'warn', msg+'.');
+  }
+
+  function renderItem(r){
+    var d=document.createElement('div'); d.className='it';
+    var url=URL.createObjectURL(r.blob); st.urls.push(url);
+    var img=document.createElement('img'); img.className='thumb'; img.src=url; img.alt=r.name; img.loading='lazy';
+    var cap=document.createElement('div'); cap.className='cap';
+    var nm=document.createElement('b'); nm.textContent=r.name;
+    var sizes=document.createElement('div');
+    var diff=pct(r.before,r.after);
+    if(r.keptOriginal){
+      sizes.innerHTML='<span class="same">'+fmtBytes(r.before)+' — مفيش توفير، سايبينها زي ما هي</span>';
+    } else {
+      sizes.innerHTML=fmtBytes(r.before)+' ← <b style="display:inline;direction:ltr">'+fmtBytes(r.after)+'</b> · <span class="saved">وفّرت '+diff+'%</span>';
+    }
+    if(r.scaled){
+      var s=document.createElement('div');
+      s.textContent='الأبعاد: '+r.w+'×'+r.h+' ← '+r.tw+'×'+r.th;
+      sizes.appendChild(s);
+    }
+    var a=document.createElement('a'); a.href=url; a.download=r.outName; a.textContent='تحميل';
+    cap.appendChild(nm); cap.appendChild(sizes); cap.appendChild(a);
+    if(SHARE_OK){
+      var sh=document.createElement('a'); sh.href='#'; sh.textContent='حفظ في الصور';
+      (function(blob,name){ sh.addEventListener('click', function(e){ e.preventDefault(); saveToPhotos(blob,name); }); })(r.blob, r.outName);
+      cap.appendChild(sh);
+    }
+    var open=document.createElement('a'); open.href=url; open.target='_blank'; open.rel='noopener';
+    open.appendChild(img);
+    d.appendChild(open); d.appendChild(cap);
+    grid.appendChild(d);
+  }
+
+  function renderFail(file,why){
+    var d=document.createElement('div'); d.className='it';
+    var cap=document.createElement('div'); cap.className='cap';
+    var nm=document.createElement('b'); nm.textContent=file.name;
+    var s=document.createElement('div'); s.innerHTML='<span class="same">'+why+'</span>';
+    cap.appendChild(nm); cap.appendChild(s);
+    d.appendChild(cap); grid.appendChild(d);
+    resCard.style.display='block';
+    resTitle.textContent='الصور ('+st.out.length+')';
+  }
+
+  // --- ZIP (store only; JPG/PNG/WebP are already compressed) ---
+  var crcTable=(function(){ var t=new Uint32Array(256); for(var n=0;n<256;n++){ var c=n; for(var k=0;k<8;k++) c=(c&1)?(0xEDB88320^(c>>>1)):(c>>>1); t[n]=c>>>0; } return t; })();
+  function crc32(buf){ var c=0xFFFFFFFF; for(var i=0;i<buf.length;i++) c=crcTable[(c^buf[i])&0xFF]^(c>>>8); return (c^0xFFFFFFFF)>>>0; }
+  function makeZip(files){
+    var enc=new TextEncoder(), parts=[], central=[], offset=0;
+    function u16(n){ return new Uint8Array([n&255,(n>>8)&255]); }
+    function u32(n){ return new Uint8Array([n&255,(n>>8)&255,(n>>16)&255,(n>>24)&255]); }
+    files.forEach(function(f){
+      var name=enc.encode(f.name), data=new Uint8Array(f.data), crc=crc32(data);
+      var local=[u32(0x04034b50),u16(20),u16(0),u16(0),u16(0),u16(0),u32(crc),u32(data.length),u32(data.length),u16(name.length),u16(0),name,data];
+      local.forEach(function(p){ parts.push(p); offset+=p.length; });
+      central.push({name:name,crc:crc,size:data.length,off:offset-data.length-name.length-30});
+    });
+    var cdStart=offset, cdLen=0;
+    central.forEach(function(c){
+      var rec=[u32(0x02014b50),u16(20),u16(20),u16(0),u16(0),u16(0),u16(0),u32(c.crc),u32(c.size),u32(c.size),u16(c.name.length),u16(0),u16(0),u16(0),u16(0),u32(0),u32(c.off),c.name];
+      rec.forEach(function(p){ parts.push(p); cdLen+=p.length; });
+    });
+    var end=[u32(0x06054b50),u16(0),u16(0),u16(central.length),u16(central.length),u32(cdLen),u32(cdStart),u16(0)];
+    end.forEach(function(p){ parts.push(p); });
+    return new Blob(parts,{type:'application/zip'});
+  }
+
+  async function downloadZip(){
+    if(!st.out.length) return;
+    zipBtn.disabled=true;
+    try{
+      var files=[];
+      for(var i=0;i<st.out.length;i++){
+        var o=st.out[i];
+        files.push({name:o.outName, data:await o.blob.arrayBuffer()});
+      }
+      var zip=makeZip(files);
+      var url=URL.createObjectURL(zip);
+      var a=document.createElement('a'); a.href=url; a.download='صور-مضغوطة.zip';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function(){ URL.revokeObjectURL(url); }, 20000);
+      show('ok','الـ ZIP جاهز: '+st.out.length+' صورة · '+fmtBytes(zip.size));
+    }catch(err){
+      show('err','مش عارف أعمل الـ ZIP: '+String((err&&err.message)||err).slice(0,120));
+    } finally { zipBtn.disabled=false; }
+  }
+
+  drop.addEventListener('click', function(){ picker.click(); });
+  picker.addEventListener('change', function(e){ addFiles(e.target.files); picker.value=''; });
+  ['dragenter','dragover'].forEach(function(ev){ drop.addEventListener(ev,function(e){ e.preventDefault(); drop.classList.add('hot'); }); });
+  ['dragleave','drop'].forEach(function(ev){ drop.addEventListener(ev,function(e){ e.preventDefault(); drop.classList.remove('hot'); }); });
+  drop.addEventListener('drop', function(e){ if(e.dataTransfer&&e.dataTransfer.files) addFiles(e.dataTransfer.files); });
+  window.addEventListener('paste', function(e){
+    if(!e.clipboardData) return;
+    var items=e.clipboardData.files;
+    if(items && items.length) addFiles(items);
+  });
+  goBtn.addEventListener('click', run);
+  zipBtn.addEventListener('click', downloadZip);
+  clearBtn.addEventListener('click', function(){
+    st.files=[]; clearResults(); dropText.textContent='دوس هنا أو اسحب صور (ممكن أكتر من صورة)';
+    goBtn.disabled=true; hideNote();
+  });
+})();
+</script>
+</body>
+</html>
