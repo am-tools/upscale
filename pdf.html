@@ -79,7 +79,7 @@
     <div class="grid" id="grid"></div>
   </div>
 
-  <p class="foot">بيتحوّل صفحة صفحة، فمفيش ملف كبير بيقفل المتصفح. <a href="../" style="color:var(--ok)">رجوع</a></p>
+  <p class="foot">بيتحوّل صفحة صفحة، فمفيش ملف كبير بيقفل المتصفح. <a href="index.html" style="color:var(--ok)">رجوع</a></p>
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
@@ -99,6 +99,27 @@
   function show(kind,msg){ note.className='note show '+kind; note.textContent=msg; }
   function hideNote(){ note.className='note'; note.textContent=''; }
   function fmtBytes(n){ return n>=1048576 ? (n/1048576).toFixed(2)+' ميجا' : Math.round(n/1024)+' كيلو'; }
+  var SHARE_OK=(function(){
+    try{
+      if(!navigator.canShare || !navigator.share) return false;
+      var probe=new File([new Blob([new Uint8Array([137,80,78,71])],{type:'image/png'})],'t.png',{type:'image/png'});
+      return navigator.canShare({files:[probe]});
+    }catch(e){ return false; }
+  })();
+  async function saveToPhotos(blob,name){
+    try{
+      await navigator.share({files:[new File([blob],name,{type:blob.type||'image/jpeg'})]});
+    }catch(err){
+      if(err && err.name==='AbortError') return;
+      show('warn','المتصفح ده مش بيدعم الحفظ في الصور. استخدم زرار التحميل.');
+    }
+  }
+  function shareLink(blob,name){
+    if(!SHARE_OK) return null;
+    var a=document.createElement('a'); a.href='#'; a.textContent='حفظ في الصور';
+    a.addEventListener('click', function(e){ e.preventDefault(); saveToPhotos(blob,name); });
+    return a;
+  }
   function clearOut(){
     st.urls.forEach(function(u){ try{ URL.revokeObjectURL(u); }catch(e){} });
     st.urls=[]; st.out=[]; grid.innerHTML=''; totalSize.textContent='';
@@ -195,7 +216,10 @@
         total+=blob.size; okCount++;
         var card=document.createElement('div');
         card.className='pg';
-        card.innerHTML='<img alt="" src="'+thumbUrl+'"><div class="cap"><span>صفحة '+num+'</span><a href="'+url+'" download="'+st.name+'-page-'+num+'.'+(type==='image/png'?'png':'jpg')+'">تحميل</a></div><div class="cap" style="border-top:1px solid var(--line)">'+fmtBytes(blob.size)+'</div>';
+        var fname=st.name+'-page-'+num+'.'+(type==='image/png'?'png':'jpg');
+        card.innerHTML='<a href="'+url+'" target="_blank" rel="noopener"><img alt="" src="'+thumbUrl+'"></a><div class="cap"><span>صفحة '+num+'</span><a href="'+url+'" download="'+fname+'">تحميل</a></div><div class="cap" style="border-top:1px solid var(--line)"><span>'+fmtBytes(blob.size)+'</span><span class="share-slot"></span></div>';
+        var sh=shareLink(blob, fname);
+        if (sh) card.querySelector('.share-slot').appendChild(sh);
         grid.appendChild(card);
         totalSize.textContent='الإجمالي: '+fmtBytes(total);
       }
