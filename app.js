@@ -9,7 +9,19 @@
 
   var isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
   var MAXOUT = isIOS ? 12e6 : 32e6;
-  var HAS_GPU = !!navigator.gpu;
+  // A real GPU only: a software rasteriser that answers as "webgpu" is slower than the CPU path.
+  var HAS_GPU = false;
+  async function detectGPU(){
+    if (!navigator.gpu) return;
+    try {
+      var a = await navigator.gpu.requestAdapter();
+      if (!a || a.isFallbackAdapter) return;
+      var inf = a.info || {};
+      var txt = ((inf.architecture || '') + ' ' + (inf.vendor || '') + ' ' + (inf.description || '')).toLowerCase();
+      if (/swiftshader|software|llvmpipe|basic render/.test(txt)) return;
+      HAS_GPU = true;
+    } catch (e) { HAS_GPU = false; }
+  }
 
   var ENGINES = {
     best: { id:'best', label:'Real-ESRGAN x4plus', mb:'67 ميجا',
@@ -93,34 +105,6 @@
       }
     }
     throw new Error('مش عارف أحمّل الموديل. اتأكد إن النت شغّال وجرّب تاني. (' + String((lastErr&&lastErr.message)||lastErr).slice(0,90) + ')');
-  }
-
-  // Some devices advertise WebGPU but run it on a software rasteriser (or a very weak GPU).
-  // Time one tiny tile first; if the GPU is slower than the CPU path, switch to WASM.
-  async function probeOrFallback(eng, sess, ep, onNote){
-    if (ep !== 'webgpu') return { sess: sess, ep: ep };
-    var t = 64;
-    var inp = new Float32Array(3 * t * t);
-    for (var i = 0; i < inp.length; i++) inp[i] = 0.5;
-    var feeds = {};
-    feeds[sess.inputNames[0]] = new ort.Tensor('float32', inp, [1, 3, t, t]);
-    var finished = false;
-    sess.run(feeds).then(function(){ finished = true; }).catch(function(){ finished = true; });
-    var start = performance.now();
-    while (performance.now() - start < 8000 && !finished) {
-      await new Promise(function(r){ setTimeout(r, 200); });
-    }
-    var ms = performance.now() - start;
-    if (finished && ms < 2500) {
-      onNote('كرت الشاشة شغّال كويس — بنكمّل عليه.');
-      return { sess: sess, ep: ep };
-    }
-    onNote('كرت الشاشة على الجهاز ده مش أسرع من المعالج، فبنكمّل على المعالج…');
-    var url = sess.__url || eng.urls[0];
-    var s2 = await ort.InferenceSession.create(url, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
-    s2.__url = url;
-    sessCache[eng.id] = s2; epUsed[eng.id] = 'wasm';
-    return { sess: s2, ep: 'wasm' };
   }
 
   async function upscale(src, scale, eng, sess, ep, onProgress, isCancelled){
@@ -329,9 +313,6 @@
       setProgress(0.01, 'بنجهّز الموديل…');
       var sess = await getSession(eng, function(msg){ setProgress(0.02, msg); });
       var ep = epUsed[eng.id] || 'wasm';
-      setProgress(0.03, 'بنختبر سرعة الجهاز…');
-      var pr = await probeOrFallback(eng, sess, ep, function(msg){ setProgress(0.03, msg); });
-      sess = pr.sess; ep = pr.ep;
       st.ep = ep;
       setProgress(0.04, 'بنكبّر… أول قطعة بتحدد السرعة');
       var big = await upscale(st.src, scale, eng, sess, ep, function(rate, eta){
@@ -405,6 +386,7 @@
     }
   }
   paintEngines();
+  detectGPU().then(function(){ paintEngines(); });
   picker.addEventListener('change', function(e){ acceptFile(e.target.files && e.target.files[0]); });
   ['dragenter','dragover'].forEach(function(ev){ drop.addEventListener(ev, function(e){ e.preventDefault(); drop.classList.add('hot'); }); });
   ['dragleave','drop'].forEach(function(ev){ drop.addEventListener(ev, function(e){ e.preventDefault(); drop.classList.remove('hot'); }); });
