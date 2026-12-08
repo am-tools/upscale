@@ -9,6 +9,36 @@
 
   var isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
   var MAXOUT = isIOS ? 12e6 : 32e6;
+
+  // ---- how much this device can hold -------------------------------------
+  // Phones get a low-memory profile: one worker, smaller tiles, and a hard
+  // ceiling on how many output pixels we will ever try to build.
+  var qs = new URLSearchParams(location.search);
+  var IS_TOUCH = (navigator.maxTouchPoints || 0) > 0 || ('ontouchstart' in window) ||
+                 (window.matchMedia && matchMedia('(pointer: coarse)').matches);
+  var CORES = parseInt(qs.get('cores') || '', 10) || navigator.hardwareConcurrency || 2;
+  var MEMGB = parseFloat(qs.get('mem') || '') || navigator.deviceMemory || (IS_TOUCH ? 3 : 4);
+  var LOW = qs.get('lowmem') === '1' || IS_TOUCH || MEMGB <= 4 || CORES <= 2;
+  function outCeiling(){
+    // output pixels we are willing to build on this device
+    if (qs.get('cap')) return parseInt(qs.get('cap'), 10);
+    if (isIOS) return LOW ? 3.6e6 : 8e6;
+    if (LOW) return 4.0e6;
+    if (MEMGB <= 6) return 10e6;
+    return 24e6;
+  }
+  function planFor(w, h, scale){
+    var ceil = outCeiling();
+    var k = (st.kFactor || 1);
+    var want = w * scale * h * scale * k * k;
+    if (want <= ceil) {
+      var sw0 = Math.max(1, Math.round(w * k)), sh0 = Math.max(1, Math.round(h * k));
+      return { sw: sw0, sh: sh0, outW: sw0 * scale, outH: sh0 * scale, scaled: k !== 1 };
+    }
+    var f = Math.sqrt(ceil / (w * scale * h * scale));
+    var sw = Math.max(1, Math.floor(w * f)), sh = Math.max(1, Math.floor(h * f));
+    return { sw: sw, sh: sh, outW: sw * scale, outH: sh * scale, scaled: true };
+  }
   // A real GPU only: a software rasteriser that answers as "webgpu" is slower than the CPU path.
   var HAS_GPU = false;
   async function detectGPU(){
@@ -41,7 +71,7 @@
   };
 
   var st = {file:null, src:null, w:0, h:0, scale:2, engine:'best', busy:false, cancel:false,
-            outW:0, outH:0, urlJpg:null, urlPng:null, ep:''};
+            outW:0, outH:0, urlJpg:null, urlPng:null, ep:'', kFactor:1, retried:false};
 
   function show(kind, msg){ note.className='note show '+kind; note.innerHTML=msg; }
   function hideNote(){ note.className='note'; note.textContent=''; }
@@ -95,7 +125,7 @@
     return new Promise(function(res, rej){
       var list = [], ready = 0, failed = false;
       for (var i = 0; i < n; i++) (function(){
-        var wk = new Worker('worker.js?v=19');
+        var wk = new Worker('worker.js?v=22');
         var slot = { wk: wk, job: null };
         wk.onmessage = function(e){
           var m = e.data;
@@ -121,16 +151,14 @@
     });
   }
 
-  async function upscalePooled(src, scale, eng, onProgress, isCancelled){
+  async function upscalePooled(src, scale, eng, onProgress, isCancelled, target){
     var cfg = eng.wasm;
-    var TILE = cfg.tile, M = cfg.m;
+    // low-memory devices use smaller tiles: peak memory per worker scales with tile area
+    var TILE = LOW ? (eng.id === 'best' ? 96 : 128) : cfg.tile;
+    var M = LOW ? 8 : cfg.m;
     var w = src.width, h = src.height;
     var sd = src.getContext('2d').getImageData(0, 0, w, h).data;
-    var out = document.createElement('canvas');
-    out.width = w * scale; out.height = h * scale;
-    var octx = out.getContext('2d');
-    var img = octx.createImageData(out.width, out.height);
-    var od = img.data;
+    var octx = target.getContext('2d');
     var xs = [], ys = [], x, y;
     for (x = 0; x < w; x += TILE) xs.push(x);
     for (y = 0; y < h; y += TILE) ys.push(y);
@@ -156,22 +184,17 @@
         var res = await runJob(slot, job, first ? 120000 : 0);
         first = false;
         if (res.type === 'tileerr') throw new Error(res.message);
-        var tile = new Uint8ClampedArray(res.buf);
         var tw = res.w, th = res.h;
         var dx = job.x0 * scale, dy = job.y0 * scale;
-        for (var ry = 0; ry < th; ry++) {
-          var sOff = ry * tw * 4;
-          var dOff = ((dy + ry) * out.width + dx) * 4;
-          for (var k = 0; k < tw * 4; k++) od[dOff + k] = tile[sOff + k];
-        }
+        // paint this tile straight into the result canvas: no full-size copy is ever held
+        octx.putImageData(new ImageData(new Uint8ClampedArray(res.buf), tw, th), dx, dy);
         doneCount++;
         var el = performance.now() - t0;
         onProgress(doneCount / total, (el / doneCount) * (total - doneCount));
       }
     });
     await Promise.all(workers);
-    octx.putImageData(img, 0, 0);
-    return out;
+    return target;
   }
 
   function unsharp(canvas, amount){
@@ -251,7 +274,7 @@
       show('err', 'مش عارف أفتح الصورة دي. لو جاية من الآيفون بصيغة HEIC، حوّلها لـ JPG الأول.');
       return;
     }
-    st.file=file; st.src=src; st.w=w; st.h=h;
+    st.file=file; st.src=src; st.w=w; st.h=h; st.kFactor=1; st.retried=false;
     // pick the engine by how long the heavy model would take on this photo:
     // about 1600 s per megapixel on a CPU-only browser
     st.autoSwitched = false;
@@ -265,6 +288,7 @@
 
   function ready(){
     if (!st.src) { goBtn.disabled = true; paintEngines(); return; }
+    st.kFactor = 1;
     st.scale = (st.engine === 'best') ? 4 : 2;
     var px = st.w * st.h;
     var hint = '', kind = 'warn';
@@ -284,6 +308,12 @@
         hint = 'تقدير الوقت على الجهاز ده حوالي ' + fmtT(Math.max(15, est * 1000)) + '.';
         kind = 'ok';
       }
+    }
+    var pl = planFor(st.w, st.h, st.scale);
+    if (pl.scaled) {
+      hint = 'الصورة دي أكبر من اللي ذاكرة الجهاز ده تقدر عليه، فهنكبّرها بمقاس ' + pl.outW + ' × ' + pl.outH +
+             ' (بدل ' + (st.w * st.scale) + ' × ' + (st.h * st.scale) + ') — كده الشغل هيخلص من غير ما الذاكرة تخلص.';
+      kind = 'warn';
     }
     if (st.autoSwitched) {
       show('warn', 'الصورة دي كبيرة على وضع «أعلى جودة» (كان ممكن تاخد حوالي ' + fmtT((px / 1e6) * 1600 * 1000) + ')، فبدأنا بالوضع الأسرع. تقدر تختار «أعلى جودة» من فوق لو مش مستعجل.');
@@ -325,6 +355,7 @@
       scale = 2;
       autoNote = 'ملاحظة: الصورة كبيرة على ٤× على الجهاز ده، فعملتلك ٢× (أكبر حجم ممكن هنا). ';
     }
+    var plan = planFor(st.w, st.h, scale);
     var t0 = performance.now();
     try {
       if (window.Notification && Notification.permission === 'default') { try { Notification.requestPermission(); } catch (e) {} }
@@ -333,24 +364,31 @@
       var n = Math.min(eng.maxWorkers, Math.max(1, (navigator.hardwareConcurrency || 2)));
       var wq = parseInt(new URLSearchParams(location.search).get('w') || '0', 10);
       if (wq > 0) n = Math.min(eng.maxWorkers, wq);
-      if (eng.id === 'best' && (navigator.hardwareConcurrency || 2) >= 6 && (navigator.deviceMemory || 4) >= 8) n = 3;
+      if (eng.id === 'best' && CORES >= 6 && MEMGB >= 8) n = 3;
+      if (LOW && !wq) n = Math.min(2, Math.max(1, Math.floor(CORES / 2)));
       if (WK.engId !== eng.id || !WK.list.length) {
         for (var wi = 0; wi < WK.list.length; wi++) { try { WK.list[wi].wk.terminate(); } catch (e) {} }
         WK.list = [];
         await initWorkers(eng, n, function(msg){ setProgress(0.02, msg); });
       }
       st.ep = 'wasm';
+      var work = st.src;
+      if (plan.sw !== st.w || plan.sh !== st.h) {
+        work = document.createElement('canvas');
+        work.width = plan.sw; work.height = plan.sh;
+        var wctx = work.getContext('2d');
+        wctx.imageSmoothingEnabled = true; wctx.imageSmoothingQuality = 'high';
+        wctx.drawImage(st.src, 0, 0, st.w, st.h, 0, 0, plan.sw, plan.sh);
+      }
       setProgress(0.04, 'بنكبّر…');
-      var big = await upscalePooled(st.src, scale, eng, function(rate, eta){
+      afterC.width = plan.outW; afterC.height = plan.outH;
+      await upscalePooled(work, scale, eng, function(rate, eta){
         var p = 0.04 + rate * 0.9;
         setProgress(p, 'بنكبّر… ' + Math.round(rate * 100) + '%' + (rate < 1 && eta > 800 ? ' · فاضل حوالي ' + fmtT(eta) : ''));
         document.title = Math.round(rate * 100) + '% · مكبّر الصور';
-      }, function(){ return st.cancel; });
-      var outW = st.w * scale, outH = st.h * scale;
-      afterC.width = outW; afterC.height = outH;
-      var actx = afterC.getContext('2d');
-      actx.imageSmoothingEnabled = true; actx.imageSmoothingQuality = 'high';
-      actx.drawImage(big, 0, 0, big.width, big.height, 0, 0, outW, outH);
+      }, function(){ return st.cancel; }, afterC);
+      work = null;
+      var outW = plan.outW, outH = plan.outH;
       st.outW = outW; st.outH = outH; st.scale = scale;
       if (sharpenChk.checked) unsharp(afterC, 0.25);
       renderCompare();
@@ -361,7 +399,8 @@
       await makeDownloads();
       result.classList.add('show');
       result.scrollIntoView({behavior:'smooth', block:'start'});
-      show('ok', 'خلصت في ' + secs + ' ثانية. ' + autoNote + 'النتيجة: ' + outW + ' × ' + outH + ' بكسل (كانت ' + st.w + ' × ' + st.h + '). الموديل: ' + eng.label + '.');
+      var sizeNote = plan.scaled ? ('الصورة كانت أكبر من اللي ذاكرة الجهاز ده تقدر عليه، فكبّرتها بمقاس ' + outW + ' × ' + outH + ' بدل ' + (st.w * scale) + ' × ' + (st.h * scale) + '. ') : '';
+      show('ok', 'خلصت في ' + secs + ' ثانية. ' + autoNote + sizeNote + 'النتيجة: ' + outW + ' × ' + outH + ' بكسل (كانت ' + st.w + ' × ' + st.h + '). الموديل: ' + eng.label + '.');
     } catch(err) {
       if (String((err && err.message) || err) === 'cancelled') {
         bar.classList.remove('show');
@@ -369,8 +408,17 @@
       } else {
         console.error(err);
         var msg = String((err && err.message) || err);
-        if (/memory|allocation|range|offset|Array buffer/i.test(msg)) {
-          show('err', 'الجهاز ماقدرش يكمل الصورة دي (الذاكرة قربت تخلص). جرّب ٢× بدل ٤×.');
+        if (/memory|allocation|range|offset|Array buffer|out of memory/i.test(msg)) {
+          if (!st.retried) {
+            st.retried = true;
+            st.kFactor = 0.7;
+            st.busy = false;
+            goBtn.disabled = false;
+            show('warn', 'الذاكرة قربت تخلص على الحجم ده، فبجرّب تاني بمقاس أصغر شوية…');
+            setTimeout(function(){ run(); }, 400);
+            return;
+          }
+          show('err', 'الذاكرة قربت تخلص على الجهاز ده قبل ما التكبير يخلص (كنت بجرّب ' + (plan.outW * plan.outH / 1e6).toFixed(1) + ' ميجابكسل، والمقاس اللي الجهاز ده يقدر عليه أصغر من كده). جرّب صورة أصغر، أو اقفل تطبيقات تانية وجرّب تاني.');
         } else if (msg === 'slow-start') {
           show('err', 'التكبير واقف من أول قطعة — يعني كرت الشاشة على الجهاز ده مش مساعد. اختار «أسرع» وجرّب تاني، أو جرّب متصفح تاني.');
         } else {
@@ -414,7 +462,8 @@
       b.classList.toggle('on', b.dataset.eng === st.engine);
     });
     if (engNote) {
-      var outTxt = st.src ? (' · هتطلع ' + (st.w * (st.engine === 'best' ? 4 : 2)) + ' × ' + (st.h * (st.engine === 'best' ? 4 : 2))) : '';
+      var outTxt = '';
+      if (st.src) { var pl2 = planFor(st.w, st.h, st.engine === 'best' ? 4 : 2); outTxt = ' · هتطلع ' + pl2.outW + ' × ' + pl2.outH; }
       engNote.innerHTML = ((st.engine === 'best')
         ? 'أعلى جودة: موديل Real-ESRGAN x4plus، بيكبّر ٤× وبيحافظ على تفاصيل البشرة والشعر. تحميله ٦٧ ميجا أول مرة، وبياخد وقت أطول (دقايق) من الوضع السريع.'
         : 'أسرع: موديل أخف بيكبّر ٢× في نص دقيقة تقريبًا، بس ناعم أكتر على تفاصيل الوش.') + outTxt;
