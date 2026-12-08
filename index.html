@@ -293,7 +293,9 @@
         progress: function(rate){ setProgress(Math.max(0.02, Math.min(0.98, rate)), 'بنكبّر… '+Math.round(rate*100)+'%'); }
       });
       afterC.width = outW; afterC.height = outH;
-      await tf.browser.toPixels(tensor, afterC);
+      var painted = tf.clipByValue(tensor, 0, 255).cast('int32');
+      await tf.browser.toPixels(painted, afterC);
+      painted.dispose();
       tensor.dispose();
       st.outW = outW; st.outH = outH;
       var secs = ((performance.now()-t0)/1000).toFixed(1);
