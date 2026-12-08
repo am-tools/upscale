@@ -83,7 +83,7 @@
     return new Promise(function(res, rej){
       var list = [], ready = 0, failed = false;
       for (var i = 0; i < n; i++) (function(){
-        var wk = new Worker('worker.js?v=12');
+        var wk = new Worker('worker.js?v=13');
         var slot = { wk: wk, job: null };
         wk.onmessage = function(e){
           var m = e.data;
