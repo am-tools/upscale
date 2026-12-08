@@ -5,7 +5,7 @@
   var goBtn=$('go'), bar=$('bar'), fill=$('fill'), lbl=$('lbl'), note=$('note'), result=$('result');
   var afterC=$('afterCanvas'), beforeC=$('beforeCanvas'), tabs=$('tabs'), dlJpg=$('dlJpg'), dlPng=$('dlPng'), again=$('again');
   var seg=$('seg'), cmp=$('cmp'), cmpBefore=$('cmpBefore'), cmpAfter=$('cmpAfter'), sharpenChk=$('sharpen');
-  var engSeg=$('eng'), engNote=$('engNote'), cancelBtn=$('cancel');
+  var engSeg=$('eng'), engNote=$('engNote'), cancelBtn=$('cancel'), gpuChk=$('gpu');
 
   var isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
   var MAXOUT = isIOS ? 12e6 : 32e6;
@@ -31,13 +31,13 @@
         'https://huggingface.co/thisismert/real-esrgan-onnx/resolve/main/onnx/RealESRGAN_x4plus.onnx',
         'https://huggingface.co/vikasghodke/real-esrgan-onnx/resolve/main/onnx/RealESRGAN_x4plus.onnx'
       ],
-      gpu:{tile:224, m:24}, wasm:{tile:128, m:8} },
+      gpu:{tile:224, m:24}, wasm:{tile:128, m:8}, maxWorkers:2 },
     fast: { id:'fast', label:'realesr-general-x4v3', mb:'4.8 ميجا',
       urls:[
         'https://huggingface.co/vlad-grig/realesr-general-x4v3-onnx/resolve/main/onnx/model.onnx',
         'https://huggingface.co/CoderViking/realesr-general-x4v3-onnx/resolve/main/realesr-general-x4v3.onnx'
       ],
-      gpu:{tile:192, m:16}, wasm:{tile:192, m:12} }
+      gpu:{tile:192, m:16}, wasm:{tile:192, m:12}, maxWorkers:4 }
   };
 
   var st = {file:null, src:null, w:0, h:0, scale:2, engine:'best', busy:false, cancel:false,
@@ -74,125 +74,90 @@
     });
   }
 
-  var sessCache = {}, epUsed = {}, ortReady = false;
-  async function getSession(eng, onNote){
-    if (sessCache[eng.id]) return sessCache[eng.id];
-    if (!ortReady) {
-      await loadScript(ORT_JS);
-      ort.env.wasm.wasmPaths = ORT_BASE[0];
-      ort.env.wasm.numThreads = 1;
-      ort.env.logLevel = 'error';
-      ortReady = true;
-    }
-    var eps = (HAS_GPU && /[?&]gpu=1/.test(location.search)) ? ['webgpu', 'wasm'] : ['wasm'];
-    var lastErr = null;
-    for (var i = 0; i < eng.urls.length; i++) {
-      try {
-        if (onNote) onNote('بنحمّل موديل ' + eng.label + ' (' + eng.mb + '، أول مرة بس)…');
-        var s = await ort.InferenceSession.create(eng.urls[i], { executionProviders: eps, graphOptimizationLevel: 'all' });
-        s.__url = eng.urls[i];
-        sessCache[eng.id] = s; epUsed[eng.id] = (eps[0] === 'webgpu') ? 'webgpu' : 'wasm';
-        return s;
-      } catch (e) {
-        lastErr = e;
-        if (HAS_GPU) {
-          try {
-            if (onNote) onNote('كرت الشاشة مش راضي يشتغل، بنكمّل على المعالج…');
-            var s2 = await ort.InferenceSession.create(eng.urls[i], { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
-            s2.__url = eng.urls[i];
-            sessCache[eng.id] = s2; epUsed[eng.id] = 'wasm';
-            return s2;
-          } catch (e2) { lastErr = e2; }
-        }
-      }
-    }
-    throw new Error('مش عارف أحمّل الموديل. اتأكد إن النت شغّال وجرّب تاني. (' + String((lastErr&&lastErr.message)||lastErr).slice(0,90) + ')');
+  // --- worker pool ---------------------------------------------------------
+  var WK = { list: [], engId: null };
+  var ORT_JS_URL = ORT_JS[0], ORT_BASE_URL = ORT_BASE[0];
+
+  function initWorkers(eng, n, onNote){
+    if (onNote) onNote('بنجهّز ' + n + ' مسارات شغل وبنحمّل الموديل (' + eng.mb + '، أول مرة بس)…');
+    return new Promise(function(res, rej){
+      var list = [], ready = 0, failed = false;
+      for (var i = 0; i < n; i++) (function(){
+        var wk = new Worker('worker.js?v=12');
+        var slot = { wk: wk, job: null };
+        wk.onmessage = function(e){
+          var m = e.data;
+          if (m.type === 'ready') { ready++; if (ready === n) { WK.list = list; WK.engId = eng.id; res(list); } return; }
+          if (m.type === 'fatal') { if (!failed) { failed = true; rej(new Error(m.message)); } return; }
+          if (m.type === 'tile' || m.type === 'tileerr') {
+            var j = slot.job; slot.job = null;
+            if (j) j(m);
+          }
+        };
+        wk.onerror = function(er){ if (!failed) { failed = true; rej(new Error('worker: ' + ((er && er.message) || 'load error'))); } };
+        wk.postMessage({ type: 'init', ortJs: ORT_JS_URL, ortBase: ORT_BASE_URL, modelUrl: eng.urls[0], threads: 1 });
+        list.push(slot);
+      })();
+    });
   }
 
-  function withTimeout(p, ms){
-    return Promise.race([p, new Promise(function(_, rej){
-      setTimeout(function(){ rej(new Error('slow-start')); }, ms);
-    })]);
+  function runJob(slot, job, timeoutMs){
+    return new Promise(function(res, rej){
+      var t = timeoutMs ? setTimeout(function(){ slot.job = null; rej(new Error('slow-start')); }, timeoutMs) : null;
+      slot.job = function(m){ if (t) clearTimeout(t); res(m); };
+      slot.wk.postMessage({ type: 'tile', id: job.id, x0: job.x0, y0: job.y0, x1: job.x1, y1: job.y1, m: job.margin, scale: job.scale });
+    });
   }
 
-  async function upscale(src, scale, eng, sess, ep, onProgress, isCancelled){
-    var S = 4;
-    var cfg = (ep === 'webgpu') ? eng.gpu : eng.wasm;
+  async function upscalePooled(src, scale, eng, onProgress, isCancelled){
+    var cfg = eng.wasm;
     var TILE = cfg.tile, M = cfg.m;
     var w = src.width, h = src.height;
     var sd = src.getContext('2d').getImageData(0, 0, w, h).data;
-    var outW = w * scale, outH = h * scale;
     var out = document.createElement('canvas');
-    out.width = outW; out.height = outH;
+    out.width = w * scale; out.height = h * scale;
     var octx = out.getContext('2d');
-    var img = octx.createImageData(outW, outH);
+    var img = octx.createImageData(out.width, out.height);
     var od = img.data;
     var xs = [], ys = [], x, y;
     for (x = 0; x < w; x += TILE) xs.push(x);
     for (y = 0; y < h; y += TILE) ys.push(y);
-    var total = xs.length * ys.length, done = 0, t0 = performance.now();
-    var iname = sess.inputNames[0], oname = sess.outputNames[0];
+    var jobs = [], id = 0;
     for (var yi = 0; yi < ys.length; yi++) {
       for (var xi = 0; xi < xs.length; xi++) {
-        if (isCancelled()) throw new Error('cancelled');
         var x0 = xs[xi], y0 = ys[yi];
-        var x1 = Math.min(x0 + TILE, w), y1 = Math.min(y0 + TILE, h);
-        var tx0 = Math.max(0, x0 - M), ty0 = Math.max(0, y0 - M);
-        var tx1 = Math.min(w, x1 + M), ty1 = Math.min(h, y1 + M);
-        var tw = tx1 - tx0, th = ty1 - ty0, plane = tw * th;
-        var inp = new Float32Array(3 * plane);
-        for (var yy = 0; yy < th; yy++) {
-          var srow = ((ty0 + yy) * w + tx0) * 4;
-          var prow = yy * tw;
-          for (var xx = 0; xx < tw; xx++) {
-            var si = srow + xx * 4, pi = prow + xx;
-            inp[pi] = sd[si] / 255;
-            inp[plane + pi] = sd[si + 1] / 255;
-            inp[2 * plane + pi] = sd[si + 2] / 255;
-          }
-        }
-        var feeds = {};
-        feeds[iname] = new ort.Tensor('float32', inp, [1, 3, th, tw]);
-        var res = done === 0 ? await withTimeout(sess.run(feeds), 90000) : await sess.run(feeds);
-        var o = res[oname].data;
-        var ow = tw * S, opl = ow * th * S;
-        var ox0 = (x0 - tx0) * S, oy0 = (y0 - ty0) * S;
-        var ry, rx, oi, di;
-        if (scale === 4) {
-          var cw = (x1 - x0) * S, ch = (y1 - y0) * S;
-          for (ry = 0; ry < ch; ry++) {
-            var base = ((y0 * S + ry) * outW + x0 * S) * 4;
-            for (rx = 0; rx < cw; rx++) {
-              oi = (oy0 + ry) * ow + (ox0 + rx);
-              di = base + rx * 4;
-              od[di] = clamp255(o[oi] * 255);
-              od[di + 1] = clamp255(o[opl + oi] * 255);
-              od[di + 2] = clamp255(o[2 * opl + oi] * 255);
-              od[di + 3] = 255;
-            }
-          }
-        } else {
-          var cw2 = (x1 - x0) * 2, ch2 = (y1 - y0) * 2;
-          for (ry = 0; ry < ch2; ry++) {
-            var base2 = ((y0 * 2 + ry) * outW + x0 * 2) * 4;
-            var r0 = (oy0 + ry * 2) * ow + ox0;
-            for (rx = 0; rx < cw2; rx++) {
-              var a0 = r0 + rx * 2;
-              var a1 = a0 + 1, b0 = a0 + ow, b1 = b0 + 1;
-              di = base2 + rx * 4;
-              od[di] = clamp255((o[a0] + o[a1] + o[b0] + o[b1]) * 63.75);
-              od[di + 1] = clamp255((o[opl + a0] + o[opl + a1] + o[opl + b0] + o[opl + b1]) * 63.75);
-              od[di + 2] = clamp255((o[2 * opl + a0] + o[2 * opl + a1] + o[2 * opl + b0] + o[2 * opl + b1]) * 63.75);
-              od[di + 3] = 255;
-            }
-          }
-        }
-        done++;
-        var el = performance.now() - t0;
-        onProgress(done / total, (el / done) * (total - done));
-        await new Promise(function(r){ setTimeout(r, 0); });
+        jobs.push({ id: id++, x0: x0, y0: y0, x1: Math.min(x0 + TILE, w), y1: Math.min(y0 + TILE, h), margin: M, scale: scale });
       }
     }
+    var slots = WK.list;
+    for (var si = 0; si < slots.length; si++) {
+      var copy = new Uint8ClampedArray(sd);
+      slots[si].wk.postMessage({ type: 'src', buf: copy.buffer, w: w, h: h }, [copy.buffer]);
+    }
+    var next = 0, doneCount = 0, total = jobs.length, t0 = performance.now(), first = true;
+    var workers = slots.map(async function(slot){
+      while (true) {
+        if (isCancelled()) return;
+        var idx = next++;
+        if (idx >= total) return;
+        var job = jobs[idx];
+        var res = await runJob(slot, job, first ? 120000 : 0);
+        first = false;
+        if (res.type === 'tileerr') throw new Error(res.message);
+        var tile = new Uint8ClampedArray(res.buf);
+        var tw = res.w, th = res.h;
+        var dx = job.x0 * scale, dy = job.y0 * scale;
+        for (var ry = 0; ry < th; ry++) {
+          var sOff = ry * tw * 4;
+          var dOff = ((dy + ry) * out.width + dx) * 4;
+          for (var k = 0; k < tw * 4; k++) od[dOff + k] = tile[sOff + k];
+        }
+        doneCount++;
+        var el = performance.now() - t0;
+        onProgress(doneCount / total, (el / doneCount) * (total - doneCount));
+      }
+    });
+    await Promise.all(workers);
     octx.putImageData(img, 0, 0);
     return out;
   }
@@ -316,6 +281,19 @@
     goBtn.disabled = false;
   }
 
+  var wakeLock = null;
+  async function keepAwake(){
+    try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
+  }
+  function releaseAwake(){ try { if (wakeLock) { wakeLock.release(); wakeLock = null; } } catch (e) {} }
+  function notifyDone(text){
+    try {
+      if (window.Notification && Notification.permission === 'granted') {
+        new Notification('مكبّر الصور', { body: text, tag: 'upscale-done' });
+      }
+    } catch (e) {}
+  }
+
   function setProgress(p, msg){
     bar.classList.add('show');
     fill.style.width = Math.max(2, Math.round(p * 100)) + '%';
@@ -337,13 +315,21 @@
     }
     var t0 = performance.now();
     try {
+      if (window.Notification && Notification.permission === 'default') { try { Notification.requestPermission(); } catch (e) {} }
+      keepAwake();
       setProgress(0.01, 'بنجهّز الموديل…');
-      var sess = await getSession(eng, function(msg){ setProgress(0.02, msg); });
-      var ep = epUsed[eng.id] || 'wasm';
-      st.ep = ep;
-      setProgress(0.04, 'بنكبّر… أول قطعة بتحدد السرعة');
-      var big = await upscale(st.src, scale, eng, sess, ep, function(rate, eta){
-        setProgress(0.04 + rate * 0.9, 'بنكبّر… ' + Math.round(rate * 100) + '%' + (rate < 1 && eta > 800 ? ' · فاضل حوالي ' + fmtT(eta) : ''));
+      var n = Math.min(eng.maxWorkers, Math.max(1, (navigator.hardwareConcurrency || 2)));
+      if (WK.engId !== eng.id || !WK.list.length) {
+        for (var wi = 0; wi < WK.list.length; wi++) { try { WK.list[wi].wk.terminate(); } catch (e) {} }
+        WK.list = [];
+        await initWorkers(eng, n, function(msg){ setProgress(0.02, msg); });
+      }
+      st.ep = 'wasm';
+      setProgress(0.04, 'بنكبّر…');
+      var big = await upscalePooled(st.src, scale, eng, function(rate, eta){
+        var p = 0.04 + rate * 0.9;
+        setProgress(p, 'بنكبّر… ' + Math.round(rate * 100) + '%' + (rate < 1 && eta > 800 ? ' · فاضل حوالي ' + fmtT(eta) : ''));
+        document.title = Math.round(rate * 100) + '% · مكبّر الصور';
       }, function(){ return st.cancel; });
       var outW = st.w * scale, outH = st.h * scale;
       afterC.width = outW; afterC.height = outH;
@@ -355,6 +341,8 @@
       renderCompare();
       var secs = ((performance.now() - t0) / 1000).toFixed(1);
       setProgress(1, 'خلصت في ' + secs + ' ثانية');
+      document.title = 'خلصت · مكبّر الصور';
+      notifyDone('التكبير خلص: ' + outW + ' × ' + outH + ' بكسل في ' + secs + ' ثانية');
       await makeDownloads();
       result.classList.add('show');
       result.scrollIntoView({behavior:'smooth', block:'start'});
@@ -376,6 +364,8 @@
         bar.classList.remove('show');
       }
     } finally {
+      releaseAwake();
+      setTimeout(function(){ document.title = 'مكبّر الصور — كبّر صورك ٢× و٤×'; }, 5000);
       st.busy = false;
       goBtn.disabled = false;
       if (cancelBtn) cancelBtn.classList.remove('show');
@@ -427,6 +417,7 @@
     paintEngines();
     result.classList.remove('show'); ready();
   });
+  if (gpuChk) gpuChk.addEventListener('change', function(){ sessCache = {}; epUsed = {}; });
   if (cancelBtn) cancelBtn.addEventListener('click', function(){ st.cancel = true; lbl.textContent = 'بوقف…'; });
   tabs.addEventListener('click', function(e){
     var b = e.target.closest('button[data-view]'); if (!b) return;
