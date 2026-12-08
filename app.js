@@ -286,15 +286,25 @@
     if (!st.src) { goBtn.disabled = true; paintEngines(); return; }
     st.scale = (st.engine === 'best') ? 4 : 2;
     var px = st.w * st.h;
-    var hint = '';
+    var hint = '', kind = 'warn';
     if (px * st.scale * st.scale > MAXOUT) {
       hint = 'الصورة كبيرة على ٤× على الجهاز ده، فهنطلع ٢× (أكبر حجم ممكن هنا).';
-    } else if (px > 2.5e6) {
-      hint = 'صورة كبيرة: التكبير هيمشي على قطع صغيرة، فممكن ياخد دقايق. سيب التاب مفتوح.';
-    } else if (px > 9e5) {
-      hint = 'صورة متوسطة الحجم — التكبير ممكن ياخد من نص دقيقة لدقيقة.';
+    } else {
+      // measured on a CPU-only browser: about 115 s per megapixel for the light model,
+      // about 1600 s per megapixel for x4plus
+      var rate = (st.engine === 'best') ? 1600 : 115;
+      var est = Math.round(px / 1e6 * rate);
+      if (est > 600) {
+        hint = 'تقدير الوقت على الجهاز ده حوالي ' + fmtT(est * 1000) + '. لو مستعجل، اختار «أسرع» — أسرع بكتير بس ناعم أكتر.';
+      } else if (est > 120) {
+        hint = 'تقدير الوقت على الجهاز ده حوالي ' + fmtT(est * 1000) + '.';
+        kind = 'ok';
+      } else {
+        hint = 'تقدير الوقت على الجهاز ده حوالي ' + fmtT(Math.max(15, est * 1000)) + '.';
+        kind = 'ok';
+      }
     }
-    if (hint) show('warn', hint); else hideNote();
+    if (hint) show(kind, hint); else hideNote();
     paintEngines();
     goBtn.disabled = false;
   }
