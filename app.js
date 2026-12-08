@@ -83,7 +83,7 @@
     return new Promise(function(res, rej){
       var list = [], ready = 0, failed = false;
       for (var i = 0; i < n; i++) (function(){
-        var wk = new Worker('worker.js?v=14');
+        var wk = new Worker('worker.js?v=15');
         var slot = { wk: wk, job: null };
         wk.onmessage = function(e){
           var m = e.data;
@@ -319,6 +319,7 @@
       keepAwake();
       setProgress(0.01, 'بنجهّز الموديل…');
       var n = Math.min(eng.maxWorkers, Math.max(1, (navigator.hardwareConcurrency || 2)));
+      if (eng.id === 'best' && (navigator.hardwareConcurrency || 2) >= 6 && (navigator.deviceMemory || 4) >= 8) n = 3;
       if (WK.engId !== eng.id || !WK.list.length) {
         for (var wi = 0; wi < WK.list.length; wi++) { try { WK.list[wi].wk.terminate(); } catch (e) {} }
         WK.list = [];
@@ -346,7 +347,7 @@
       await makeDownloads();
       result.classList.add('show');
       result.scrollIntoView({behavior:'smooth', block:'start'});
-      show('ok', autoNote + 'النتيجة: ' + outW + ' × ' + outH + ' بكسل (كانت ' + st.w + ' × ' + st.h + '). الموديل: ' + eng.label + ' على ' + (ep === 'webgpu' ? 'كرت الشاشة' : 'المعالج') + '.');
+      show('ok', autoNote + 'النتيجة: ' + outW + ' × ' + outH + ' بكسل (كانت ' + st.w + ' × ' + st.h + '). الموديل: ' + eng.label + '.');
     } catch(err) {
       if (String((err && err.message) || err) === 'cancelled') {
         bar.classList.remove('show');
