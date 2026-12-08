@@ -22,7 +22,7 @@ function runTile(m){
   var feeds = {};
   feeds[iname] = new ort.Tensor('float32', inp, [1, 3, th, tw]);
   var out = sess.run(feeds);
-  var o = out[oname].data;
+  var pick = out[oname]; if (!pick) { var keys = Object.keys(out); pick = out[keys[0]]; } var o = pick.data;
   var ow = tw * S, opl = ow * th * S;
   var ox0 = (x0 - tx0) * S, oy0 = (y0 - ty0) * S;
   var cw = (x1 - x0) * scale, ch = (y1 - y0) * scale;
