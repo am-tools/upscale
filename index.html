@@ -161,6 +161,19 @@
   </footer>
 </div>
 
-<script src="app.js?v=15"></script>
+<script>
+/* Ask the service worker to add COOP/COEP so WASM can run multi-threaded.
+   One reload only: if the browser still is not isolated, we carry on single-threaded. */
+(function(){
+  if (!('serviceWorker' in navigator)) return;
+  if (window.crossOriginIsolated) return;
+  try { if (sessionStorage.getItem('coi-tried')) return; } catch (e) {}
+  navigator.serviceWorker.register('sw.js').then(function(){
+    try { sessionStorage.setItem('coi-tried', '1'); } catch (e) {}
+    setTimeout(function(){ location.reload(); }, 120);
+  }).catch(function(){});
+})();
+</script>
+<script src="app.js?v=16"></script>
 </body>
 </html>
