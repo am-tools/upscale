@@ -22,25 +22,30 @@
   var CORES = parseInt(qs.get('cores') || '', 10) || navigator.hardwareConcurrency || 2;
   var MEMGB = parseFloat(qs.get('mem') || '') || navigator.deviceMemory || (IS_TOUCH ? 3 : 4);
   var LOW = qs.get('lowmem') === '1' || IS_TOUCH || MEMGB <= 4 || CORES <= 2;
+  // حاجتين بيستهلكوا الذاكرة: شغل الموديل نفسه (بيكسل الدخل) وكانفس النتيجة.
+  // الحدّين لازم يتحكموا مع بعض، وإلا النتيجة ٢× على صورة كبيرة تفوّت على الموديل
+  // دخل أكبر من اللي الجهاز استحملّه.
   function outCeiling(){
-    // output pixels we are willing to build on this device
     if (qs.get('cap')) return parseInt(qs.get('cap'), 10);
-    if (isIOS) return LOW ? 1.5e6 : 3.0e6;
-    if (LOW) return 4.0e6;
+    if (isIOS || LOW) return 7.0e6;
     if (MEMGB <= 6) return 10e6;
     return 24e6;
   }
+  function inCeiling(){
+    if (qs.get('incap')) return parseInt(qs.get('incap'), 10);
+    if (isIOS || LOW) return 0.6e6;
+    return 6.0e6;
+  }
   function planFor(w, h, scale){
-    var ceil = outCeiling() * (LADDER[st.stepIdx || 0] || 1);
+    var step = (LADDER[st.stepIdx || 0] || 1);
     var k = (st.kFactor || 1);
-    var want = w * scale * h * scale * k * k;
-    if (want <= ceil) {
-      var sw0 = Math.max(1, Math.round(w * k)), sh0 = Math.max(1, Math.round(h * k));
-      return { sw: sw0, sh: sh0, outW: sw0 * scale, outH: sh0 * scale, scaled: k !== 1 };
-    }
-    var f = Math.sqrt(ceil / (w * scale * h * scale));
-    var sw = Math.max(1, Math.floor(w * f)), sh = Math.max(1, Math.floor(h * f));
-    return { sw: sw, sh: sh, outW: sw * scale, outH: sh * scale, scaled: true };
+    var inPx = w * h * k * k;
+    var outPx = inPx * scale * scale;
+    var f = 1;
+    if (outPx > outCeiling() * step) f = Math.min(f, Math.sqrt((outCeiling() * step) / outPx));
+    if (inPx > inCeiling() * step) f = Math.min(f, Math.sqrt((inCeiling() * step) / inPx));
+    var sw = Math.max(1, Math.floor(w * k * f)), sh = Math.max(1, Math.floor(h * k * f));
+    return { sw: sw, sh: sh, outW: sw * scale, outH: sh * scale, scaled: f < 0.999 || k !== 1 };
   }
   // النتيجة النهائية اللي بنسلّمها: «أعلى جودة» على الموبايل ٢× (بنصغّر الدخل للنص
   // ونشغّل نفس موديل ٤×، فالشغل والذاكرة بينزلوا للربع)، وعلى الكمبيوتر ٤×.
