@@ -125,7 +125,7 @@
     return new Promise(function(res, rej){
       var list = [], ready = 0, failed = false;
       for (var i = 0; i < n; i++) (function(){
-        var wk = new Worker('worker.js?v=21');
+        var wk = new Worker('worker.js?v=22');
         var slot = { wk: wk, job: null };
         wk.onmessage = function(e){
           var m = e.data;
@@ -365,7 +365,7 @@
       var wq = parseInt(new URLSearchParams(location.search).get('w') || '0', 10);
       if (wq > 0) n = Math.min(eng.maxWorkers, wq);
       if (eng.id === 'best' && CORES >= 6 && MEMGB >= 8) n = 3;
-      if (LOW && !wq) n = 1;
+      if (LOW && !wq) n = Math.min(2, Math.max(1, Math.floor(CORES / 2)));
       if (WK.engId !== eng.id || !WK.list.length) {
         for (var wi = 0; wi < WK.list.length; wi++) { try { WK.list[wi].wk.terminate(); } catch (e) {} }
         WK.list = [];
