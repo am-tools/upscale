@@ -22,8 +22,8 @@
   function outCeiling(){
     // output pixels we are willing to build on this device
     if (qs.get('cap')) return parseInt(qs.get('cap'), 10);
-    if (isIOS) return LOW ? 2.6e6 : 8e6;
-    if (LOW) return 3.4e6;
+    if (isIOS) return LOW ? 3.6e6 : 8e6;
+    if (LOW) return 4.0e6;
     if (MEMGB <= 6) return 10e6;
     return 24e6;
   }
@@ -125,7 +125,7 @@
     return new Promise(function(res, rej){
       var list = [], ready = 0, failed = false;
       for (var i = 0; i < n; i++) (function(){
-        var wk = new Worker('worker.js?v=20');
+        var wk = new Worker('worker.js?v=21');
         var slot = { wk: wk, job: null };
         wk.onmessage = function(e){
           var m = e.data;
