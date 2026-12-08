@@ -95,7 +95,7 @@
     return new Promise(function(res, rej){
       var list = [], ready = 0, failed = false;
       for (var i = 0; i < n; i++) (function(){
-        var wk = new Worker('worker.js?v=16');
+        var wk = new Worker('worker.js?v=18');
         var slot = { wk: wk, job: null };
         wk.onmessage = function(e){
           var m = e.data;
@@ -361,7 +361,7 @@
       await makeDownloads();
       result.classList.add('show');
       result.scrollIntoView({behavior:'smooth', block:'start'});
-      show('ok', autoNote + 'النتيجة: ' + outW + ' × ' + outH + ' بكسل (كانت ' + st.w + ' × ' + st.h + '). الموديل: ' + eng.label + '.');
+      show('ok', 'خلصت في ' + secs + ' ثانية. ' + autoNote + 'النتيجة: ' + outW + ' × ' + outH + ' بكسل (كانت ' + st.w + ' × ' + st.h + '). الموديل: ' + eng.label + '.');
     } catch(err) {
       if (String((err && err.message) || err) === 'cancelled') {
         bar.classList.remove('show');
