@@ -9,6 +9,9 @@
 
   var isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
   var MAXOUT = isIOS ? 12e6 : 32e6;
+  // لو الجهاز برضه خلصت ذاكرته، بننزل بمقاس النتيجة على السلم ده (نسبة من
+  // بكسل النتيجة الأصلي) قبل ما نقول إن مفيش أمل.
+  var LADDER = [1, 0.7, 0.5, 0.35];
 
   // ---- how much this device can hold -------------------------------------
   // Phones get a low-memory profile: one worker, smaller tiles, and a hard
@@ -22,13 +25,13 @@
   function outCeiling(){
     // output pixels we are willing to build on this device
     if (qs.get('cap')) return parseInt(qs.get('cap'), 10);
-    if (isIOS) return LOW ? 3.6e6 : 8e6;
+    if (isIOS) return LOW ? 1.5e6 : 3.0e6;
     if (LOW) return 4.0e6;
     if (MEMGB <= 6) return 10e6;
     return 24e6;
   }
   function planFor(w, h, scale){
-    var ceil = outCeiling();
+    var ceil = outCeiling() * (LADDER[st.stepIdx || 0] || 1);
     var k = (st.kFactor || 1);
     var want = w * scale * h * scale * k * k;
     if (want <= ceil) {
@@ -38,6 +41,18 @@
     var f = Math.sqrt(ceil / (w * scale * h * scale));
     var sw = Math.max(1, Math.floor(w * f)), sh = Math.max(1, Math.floor(h * f));
     return { sw: sw, sh: sh, outW: sw * scale, outH: sh * scale, scaled: true };
+  }
+  // النتيجة النهائية اللي بنسلّمها: «أعلى جودة» على الموبايل ٢× (بنصغّر الدخل للنص
+  // ونشغّل نفس موديل ٤×، فالشغل والذاكرة بينزلوا للربع)، وعلى الكمبيوتر ٤×.
+  // الوضع السريع دايمًا ٢× بموديله الأخف.
+  function netScaleFor(engine){ return (engine === 'best') ? (LOW ? 2 : 4) : 2; }
+  function planForEngine(engine, w, h){
+    var ms = (engine === 'best') ? 4 : 2;
+    var net = netScaleFor(engine);
+    var pre = net / ms;
+    var p = planFor(w * pre, h * pre, ms);
+    p.net = net; p.modelScale = ms; p.pre = pre;
+    return p;
   }
   // A real GPU only: a software rasteriser that answers as "webgpu" is slower than the CPU path.
   var HAS_GPU = false;
@@ -71,7 +86,7 @@
   };
 
   var st = {file:null, src:null, w:0, h:0, scale:2, engine:'best', busy:false, cancel:false,
-            outW:0, outH:0, urlJpg:null, urlPng:null, ep:'', kFactor:1, retried:false};
+            outW:0, outH:0, urlJpg:null, urlPng:null, ep:'', kFactor:1, retried:false, stepIdx:0, retrying:false};
 
   function show(kind, msg){ note.className='note show '+kind; note.innerHTML=msg; }
   function hideNote(){ note.className='note'; note.textContent=''; }
@@ -274,11 +289,10 @@
       show('err', 'مش عارف أفتح الصورة دي. لو جاية من الآيفون بصيغة HEIC، حوّلها لـ JPG الأول.');
       return;
     }
-    st.file=file; st.src=src; st.w=w; st.h=h; st.kFactor=1; st.retried=false;
+    st.file=file; st.src=src; st.w=w; st.h=h; st.kFactor=1; st.retried=false; st.stepIdx=0; st.retrying=false;
     // pick the engine by how long the heavy model would take on this photo:
     // about 1600 s per megapixel on a CPU-only browser
     st.autoSwitched = false;
-    if ((w * h) / 1e6 * 1600 > 600 && st.engine === 'best') { st.engine = 'fast'; st.autoSwitched = true; }
     fname.textContent = file.name || 'صورة';
     fdims.textContent = w + ' × ' + h + ' بكسل · ' + fmtBytes(file.size);
     thumb.src = src.toDataURL('image/jpeg', 0.7);
@@ -289,36 +303,24 @@
   function ready(){
     if (!st.src) { goBtn.disabled = true; paintEngines(); return; }
     st.kFactor = 1;
-    st.scale = (st.engine === 'best') ? 4 : 2;
-    var px = st.w * st.h;
-    var hint = '', kind = 'warn';
-    if (px * st.scale * st.scale > MAXOUT) {
-      hint = 'الصورة كبيرة على ٤× على الجهاز ده، فهنطلع ٢× (أكبر حجم ممكن هنا).';
-    } else {
-      // measured on a CPU-only browser: about 115 s per megapixel for the light model,
-      // about 1600 s per megapixel for x4plus
-      var rate = (st.engine === 'best') ? 1600 : 115;
-      var est = Math.round(px / 1e6 * rate);
-      if (est > 600) {
-        hint = 'تقدير الوقت على الجهاز ده حوالي ' + fmtT(est * 1000) + '. لو مستعجل، اختار «أسرع» — أسرع بكتير بس ناعم أكتر.';
-      } else if (est > 120) {
-        hint = 'تقدير الوقت على الجهاز ده حوالي ' + fmtT(est * 1000) + '.';
-        kind = 'ok';
-      } else {
-        hint = 'تقدير الوقت على الجهاز ده حوالي ' + fmtT(Math.max(15, est * 1000)) + '.';
-        kind = 'ok';
-      }
+    var pl = planForEngine(st.engine, st.w, st.h);
+    st.scale = pl.net;
+    var hint = '', kind = 'ok';
+    // measured on a CPU-only browser: about 115 s per megapixel for the light model,
+    // about 1600 s per megapixel for x4plus
+    var rate = (st.engine === 'best') ? 1600 : 115;
+    var est = Math.round((pl.sw * pl.sh) / 1e6 * rate);
+    hint = 'تقدير الوقت على الجهاز ده حوالي ' + fmtT(Math.max(15, est * 1000)) + '، وهتطلع ' + pl.outW + ' × ' + pl.outH + ' بكسل.';
+    if (est > 600) kind = 'warn';
+    if (st.engine === 'best' && pl.net === 2) {
+      hint += ' على الموبايل بنعمل النتيجة ٢× (بنصغّر الصورة للنص ونشغّل موديل ٤×) — نفس الموديل، وربع الشغل والذاكرة.';
     }
-    var pl = planFor(st.w, st.h, st.scale);
     if (pl.scaled) {
       hint = 'الصورة دي أكبر من اللي ذاكرة الجهاز ده تقدر عليه، فهنكبّرها بمقاس ' + pl.outW + ' × ' + pl.outH +
-             ' (بدل ' + (st.w * st.scale) + ' × ' + (st.h * st.scale) + ') — كده الشغل هيخلص من غير ما الذاكرة تخلص.';
+             ' (بدل ' + (st.w * pl.net) + ' × ' + (st.h * pl.net) + ') — كده الشغل هيخلص من غير ما الذاكرة تخلص.';
       kind = 'warn';
     }
-    if (st.autoSwitched) {
-      show('warn', 'الصورة دي كبيرة على وضع «أعلى جودة» (كان ممكن تاخد حوالي ' + fmtT((px / 1e6) * 1600 * 1000) + ')، فبدأنا بالوضع الأسرع. تقدر تختار «أعلى جودة» من فوق لو مش مستعجل.');
-      st.autoSwitched = false;
-    } else if (hint) show(kind, hint); else hideNote();
+    if (hint) show(kind, hint); else hideNote();
     paintEngines();
     goBtn.disabled = false;
   }
@@ -341,6 +343,15 @@
     fill.style.width = Math.max(2, Math.round(p * 100)) + '%';
     lbl.textContent = msg || ('شغّال… ' + Math.round(p * 100) + '%');
   }
+  // بين كل محاولة ومحاولة: نشيل كانفس النتيجة ونقفل الـ workers عشان ذاكرة
+  // الموديل في الـ WASM تتحرر فعلًا، مش تتحسب بس.
+  function releaseAll(){
+    try { afterC.width = 0; afterC.height = 0; } catch (e) {}
+    try {
+      for (var i = 0; i < WK.list.length; i++) { try { WK.list[i].wk.terminate(); } catch (e) {} }
+      WK.list = [];
+    } catch (e) {}
+  }
   async function run(){
     if (!st.src || st.busy) return;
     st.busy = true; st.cancel = false;
@@ -351,11 +362,10 @@
     cmp.classList.remove('show');
     var eng = ENGINES[st.engine];
     var scale = (st.engine === 'best') ? 4 : 2, autoNote = '';
-    if (scale === 4 && st.w * st.h * 16 > MAXOUT) {
-      scale = 2;
-      autoNote = 'ملاحظة: الصورة كبيرة على ٤× على الجهاز ده، فعملتلك ٢× (أكبر حجم ممكن هنا). ';
-    }
-    var plan = planFor(st.w, st.h, scale);
+    if (!st.retrying) st.stepIdx = 0;
+    st.retrying = false;
+    var plan = planForEngine(st.engine, st.w, st.h);
+    var net = plan.net;
     var t0 = performance.now();
     try {
       if (window.Notification && Notification.permission === 'default') { try { Notification.requestPermission(); } catch (e) {} }
@@ -389,7 +399,7 @@
       }, function(){ return st.cancel; }, afterC);
       work = null;
       var outW = plan.outW, outH = plan.outH;
-      st.outW = outW; st.outH = outH; st.scale = scale;
+      st.outW = outW; st.outH = outH; st.scale = net;
       if (sharpenChk.checked) unsharp(afterC, 0.25);
       renderCompare();
       var secs = ((performance.now() - t0) / 1000).toFixed(1);
@@ -399,7 +409,7 @@
       await makeDownloads();
       result.classList.add('show');
       result.scrollIntoView({behavior:'smooth', block:'start'});
-      var sizeNote = plan.scaled ? ('الصورة كانت أكبر من اللي ذاكرة الجهاز ده تقدر عليه، فكبّرتها بمقاس ' + outW + ' × ' + outH + ' بدل ' + (st.w * scale) + ' × ' + (st.h * scale) + '. ') : '';
+      var sizeNote = plan.scaled ? ('كبّرتها بمقاس ' + outW + ' × ' + outH + ' لأن ذاكرة الجهاز مش مسامحة أكتر من كده (بدل ' + (st.w * net) + ' × ' + (st.h * net) + '). ') : '';
       show('ok', 'خلصت في ' + secs + ' ثانية. ' + autoNote + sizeNote + 'النتيجة: ' + outW + ' × ' + outH + ' بكسل (كانت ' + st.w + ' × ' + st.h + '). الموديل: ' + eng.label + '.');
     } catch(err) {
       if (String((err && err.message) || err) === 'cancelled') {
@@ -409,16 +419,17 @@
         console.error(err);
         var msg = String((err && err.message) || err);
         if (/memory|allocation|range|offset|Array buffer|out of memory/i.test(msg)) {
-          if (!st.retried) {
-            st.retried = true;
-            st.kFactor = 0.7;
+          st.stepIdx = (st.stepIdx || 0) + 1;
+          if (st.stepIdx < LADDER.length) {
+            st.retrying = true;
             st.busy = false;
             goBtn.disabled = false;
-            show('warn', 'الذاكرة قربت تخلص على الحجم ده، فبجرّب تاني بمقاس أصغر شوية…');
-            setTimeout(function(){ run(); }, 400);
+            releaseAll();
+            show('warn', 'الذاكرة مش مسامحة للمقاس ده، فبجرّب تاني بمقاس أصغر (' + Math.round(LADDER[st.stepIdx] * 100) + '%)…');
+            setTimeout(function(){ run(); }, 600);
             return;
           }
-          show('err', 'الذاكرة قربت تخلص على الجهاز ده قبل ما التكبير يخلص (كنت بجرّب ' + (plan.outW * plan.outH / 1e6).toFixed(1) + ' ميجابكسل، والمقاس اللي الجهاز ده يقدر عليه أصغر من كده). جرّب صورة أصغر، أو اقفل تطبيقات تانية وجرّب تاني.');
+          show('err', 'الذاكرة مش مسامحة أكتر من كده على الجهاز ده: جرّبت لحد ' + Math.round(LADDER[LADDER.length - 1] * 100) + '% من المقاس ومكملش. جرّب صورة أصغر شوية، أو اقفل تطبيقات تانية وجرّب تاني.');
         } else if (msg === 'slow-start') {
           show('err', 'التكبير واقف من أول قطعة — يعني كرت الشاشة على الجهاز ده مش مساعد. اختار «أسرع» وجرّب تاني، أو جرّب متصفح تاني.');
         } else {
@@ -463,10 +474,10 @@
     });
     if (engNote) {
       var outTxt = '';
-      if (st.src) { var pl2 = planFor(st.w, st.h, st.engine === 'best' ? 4 : 2); outTxt = ' · هتطلع ' + pl2.outW + ' × ' + pl2.outH; }
+      if (st.src) { var pl2 = planForEngine(st.engine, st.w, st.h); outTxt = ' · هتطلع ' + pl2.outW + ' × ' + pl2.outH; }
       engNote.innerHTML = ((st.engine === 'best')
-        ? 'أعلى جودة: موديل Real-ESRGAN x4plus، بيكبّر ٤× وبيحافظ على تفاصيل البشرة والشعر. تحميله ٦٧ ميجا أول مرة، وبياخد وقت أطول (دقايق) من الوضع السريع.'
-        : 'أسرع: موديل أخف بيكبّر ٢× في نص دقيقة تقريبًا، بس ناعم أكتر على تفاصيل الوش.') + outTxt;
+        ? 'أعلى جودة (الافتراضي): موديل Real-ESRGAN x4plus. على الكمبيوتر بيكبّر ٤×، وعلى الموبايل بنسلّم ٢× بنفس الموديل (بنصغّر الصورة للنص الأول) عشان الذاكرة. تحميله ٦٧ ميجا أول مرة، وبياخد وقت أطول من الوضع السريع.'
+        : 'أسرع (جودة أقل بوضوح): موديل أخف بيكبّر ٢× بسرعة، بس بيدوّب تفاصيل النصوص والخطوط والوشوش. استخدمه بس لو الذاكرة مش مسامحة أو مستعجل جدًا.') + outTxt;
     }
   }
   paintEngines();
