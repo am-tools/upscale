@@ -84,14 +84,14 @@
       ort.env.logLevel = 'error';
       ortReady = true;
     }
-    var eps = HAS_GPU ? ['webgpu', 'wasm'] : ['wasm'];
+    var eps = (HAS_GPU && /[?&]gpu=1/.test(location.search)) ? ['webgpu', 'wasm'] : ['wasm'];
     var lastErr = null;
     for (var i = 0; i < eng.urls.length; i++) {
       try {
         if (onNote) onNote('بنحمّل موديل ' + eng.label + ' (' + eng.mb + '، أول مرة بس)…');
         var s = await ort.InferenceSession.create(eng.urls[i], { executionProviders: eps, graphOptimizationLevel: 'all' });
         s.__url = eng.urls[i];
-        sessCache[eng.id] = s; epUsed[eng.id] = HAS_GPU ? 'webgpu' : 'wasm';
+        sessCache[eng.id] = s; epUsed[eng.id] = (eps[0] === 'webgpu') ? 'webgpu' : 'wasm';
         return s;
       } catch (e) {
         lastErr = e;
@@ -391,7 +391,7 @@
     });
     if (engNote) {
       engNote.innerHTML = (st.engine === 'best')
-        ? 'أعلى جودة: موديل Real-ESRGAN x4plus — بيحافظ على تفاصيل البشرة والشعر. تحميله ٦٧ ميجا أول مرة' + (HAS_GPU ? '، وبيسرّع بكرت الشاشة.' : '، وعلى الجهاز ده هيشتغل بالمعالج فهيكون بطيء.')
+        ? 'أعلى جودة: موديل Real-ESRGAN x4plus — بيحافظ على تفاصيل البشرة والشعر. تحميله ٦٧ ميجا أول مرة، وبياخد وقت أطول من الوضع السريع.'
         : 'أسرع: موديل أخف (٤.٨ ميجا) وبيشتغل على أي جهاز، بس ناعم أكتر على تفاصيل الوش.';
     }
   }
