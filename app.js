@@ -18,7 +18,9 @@
       if (!a || a.isFallbackAdapter) return;
       var inf = a.info || {};
       var txt = ((inf.architecture || '') + ' ' + (inf.vendor || '') + ' ' + (inf.description || '')).toLowerCase();
-      if (/swiftshader|software|llvmpipe|basic render/.test(txt)) return;
+      if (!txt.trim()) return;                                  // cannot tell what it is: do not trust it
+      if (/swiftshader|llvmpipe|software|basic render|google/.test(txt)) return;
+      if (!/intel|nvidia|amd|radeon|apple|arm|mali|adreno|qualcomm|powervr|imagination|xclipse|samsung/.test(txt)) return;
       HAS_GPU = true;
     } catch (e) { HAS_GPU = false; }
   }
@@ -107,6 +109,12 @@
     throw new Error('مش عارف أحمّل الموديل. اتأكد إن النت شغّال وجرّب تاني. (' + String((lastErr&&lastErr.message)||lastErr).slice(0,90) + ')');
   }
 
+  function withTimeout(p, ms){
+    return Promise.race([p, new Promise(function(_, rej){
+      setTimeout(function(){ rej(new Error('slow-start')); }, ms);
+    })]);
+  }
+
   async function upscale(src, scale, eng, sess, ep, onProgress, isCancelled){
     var S = 4;
     var cfg = (ep === 'webgpu') ? eng.gpu : eng.wasm;
@@ -145,7 +153,7 @@
         }
         var feeds = {};
         feeds[iname] = new ort.Tensor('float32', inp, [1, 3, th, tw]);
-        var res = await sess.run(feeds);
+        var res = done === 0 ? await withTimeout(sess.run(feeds), 90000) : await sess.run(feeds);
         var o = res[oname].data;
         var ow = tw * S, opl = ow * th * S;
         var ox0 = (x0 - tx0) * S, oy0 = (y0 - ty0) * S;
@@ -341,6 +349,8 @@
         var msg = String((err && err.message) || err);
         if (/memory|allocation|range|offset|Array buffer/i.test(msg)) {
           show('err', 'الجهاز ماقدرش يكمل الصورة دي (الذاكرة قربت تخلص). جرّب ٢× بدل ٤×.');
+        } else if (msg === 'slow-start') {
+          show('err', 'التكبير واقف من أول قطعة — يعني كرت الشاشة على الجهاز ده مش مساعد. اختار «أسرع» وجرّب تاني، أو جرّب متصفح تاني.');
         } else {
           show('err', 'حصلت مشكلة وأنا بكبّر: ' + msg.slice(0, 180));
         }
