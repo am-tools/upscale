@@ -76,6 +76,7 @@
       try {
         if (onNote) onNote('بنحمّل موديل ' + eng.label + ' (' + eng.mb + '، أول مرة بس)…');
         var s = await ort.InferenceSession.create(eng.urls[i], { executionProviders: eps, graphOptimizationLevel: 'all' });
+        s.__url = eng.urls[i];
         sessCache[eng.id] = s; epUsed[eng.id] = HAS_GPU ? 'webgpu' : 'wasm';
         return s;
       } catch (e) {
@@ -84,6 +85,7 @@
           try {
             if (onNote) onNote('كرت الشاشة مش راضي يشتغل، بنكمّل على المعالج…');
             var s2 = await ort.InferenceSession.create(eng.urls[i], { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
+            s2.__url = eng.urls[i];
             sessCache[eng.id] = s2; epUsed[eng.id] = 'wasm';
             return s2;
           } catch (e2) { lastErr = e2; }
@@ -91,6 +93,34 @@
       }
     }
     throw new Error('مش عارف أحمّل الموديل. اتأكد إن النت شغّال وجرّب تاني. (' + String((lastErr&&lastErr.message)||lastErr).slice(0,90) + ')');
+  }
+
+  // Some devices advertise WebGPU but run it on a software rasteriser (or a very weak GPU).
+  // Time one tiny tile first; if the GPU is slower than the CPU path, switch to WASM.
+  async function probeOrFallback(eng, sess, ep, onNote){
+    if (ep !== 'webgpu') return { sess: sess, ep: ep };
+    var t = 64;
+    var inp = new Float32Array(3 * t * t);
+    for (var i = 0; i < inp.length; i++) inp[i] = 0.5;
+    var feeds = {};
+    feeds[sess.inputNames[0]] = new ort.Tensor('float32', inp, [1, 3, t, t]);
+    var finished = false;
+    sess.run(feeds).then(function(){ finished = true; }).catch(function(){ finished = true; });
+    var start = performance.now();
+    while (performance.now() - start < 8000 && !finished) {
+      await new Promise(function(r){ setTimeout(r, 200); });
+    }
+    var ms = performance.now() - start;
+    if (finished && ms < 2500) {
+      onNote('كرت الشاشة شغّال كويس — بنكمّل عليه.');
+      return { sess: sess, ep: ep };
+    }
+    onNote('كرت الشاشة على الجهاز ده مش أسرع من المعالج، فبنكمّل على المعالج…');
+    var url = sess.__url || eng.urls[0];
+    var s2 = await ort.InferenceSession.create(url, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
+    s2.__url = url;
+    sessCache[eng.id] = s2; epUsed[eng.id] = 'wasm';
+    return { sess: s2, ep: 'wasm' };
   }
 
   async function upscale(src, scale, eng, sess, ep, onProgress, isCancelled){
@@ -299,6 +329,9 @@
       setProgress(0.01, 'بنجهّز الموديل…');
       var sess = await getSession(eng, function(msg){ setProgress(0.02, msg); });
       var ep = epUsed[eng.id] || 'wasm';
+      setProgress(0.03, 'بنختبر سرعة الجهاز…');
+      var pr = await probeOrFallback(eng, sess, ep, function(msg){ setProgress(0.03, msg); });
+      sess = pr.sess; ep = pr.ep;
       st.ep = ep;
       setProgress(0.04, 'بنكبّر… أول قطعة بتحدد السرعة');
       var big = await upscale(st.src, scale, eng, sess, ep, function(rate, eta){
