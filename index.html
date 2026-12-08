@@ -162,18 +162,20 @@
 </div>
 
 <script>
-/* Ask the service worker to add COOP/COEP so WASM can run multi-threaded.
-   One reload only: if the browser still is not isolated, we carry on single-threaded. */
+/* Ask the service worker to add COOP/COEP so WASM can run multi-threaded. It waits for the
+   worker to finish caching the model, then reloads once. If anything fails we carry on as-is. */
 (function(){
   if (!('serviceWorker' in navigator)) return;
   if (window.crossOriginIsolated) return;
   try { if (sessionStorage.getItem('coi-tried')) return; } catch (e) {}
+  var fired = false;
+  function go(){ if (fired) return; fired = true; try { sessionStorage.setItem('coi-tried','1'); } catch (e) {} location.reload(); }
   navigator.serviceWorker.register('sw.js').then(function(){
-    try { sessionStorage.setItem('coi-tried', '1'); } catch (e) {}
-    setTimeout(function(){ location.reload(); }, 120);
+    var to = setTimeout(go, 15000);
+    navigator.serviceWorker.ready.then(function(){ clearTimeout(to); go(); }).catch(function(){ clearTimeout(to); go(); });
   }).catch(function(){});
 })();
 </script>
-<script src="app.js?v=17"></script>
+<script src="app.js?v=18"></script>
 </body>
 </html>
