@@ -4,7 +4,7 @@ var sess = null, iname = '', oname = '', src = null, sw = 0, sh = 0;
 
 function clamp255(v){ return v < 0 ? 0 : (v > 255 ? 255 : v); }
 
-function runTile(m){
+async function runTile(m){
   var x0 = m.x0, y0 = m.y0, x1 = m.x1, y1 = m.y1, M = m.m, S = 4, scale = m.scale;
   var tx0 = Math.max(0, x0 - M), ty0 = Math.max(0, y0 - M);
   var tx1 = Math.min(sw, x1 + M), ty1 = Math.min(sh, y1 + M);
@@ -21,7 +21,7 @@ function runTile(m){
   }
   var feeds = {};
   feeds[iname] = new ort.Tensor('float32', inp, [1, 3, th, tw]);
-  var out = sess.run(feeds);
+  var out = await sess.run(feeds);
   var pick = out[oname]; if (!pick) { var keys = Object.keys(out); pick = out[keys[0]]; } var o = pick.data;
   var ow = tw * S, opl = ow * th * S;
   var ox0 = (x0 - tx0) * S, oy0 = (y0 - ty0) * S;
@@ -83,7 +83,7 @@ self.onmessage = async function(e){
   if (m.type === 'tile') {
     try {
       var t0 = performance.now();
-      var r = runTile(m);
+      var r = await runTile(m);
       self.postMessage({ type: 'tile', id: m.id, buf: r.rgba.buffer, w: r.w, h: r.h, ms: performance.now() - t0 }, [r.rgba.buffer]);
     } catch (err) {
       self.postMessage({ type: 'tileerr', id: m.id, message: String((err && err.message) || err) });
