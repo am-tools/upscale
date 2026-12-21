@@ -5,7 +5,7 @@
   var goBtn=$('go'), bar=$('bar'), fill=$('fill'), lbl=$('lbl'), note=$('note'), result=$('result');
   var afterC=$('afterCanvas'), beforeC=$('beforeCanvas'), tabs=$('tabs'), dlJpg=$('dlJpg'), dlPng=$('dlPng'), again=$('again');
   var seg=$('seg'), cmp=$('cmp'), cmpBefore=$('cmpBefore'), cmpAfter=$('cmpAfter'), sharpenChk=$('sharpen');
-  var engSeg=$('eng'), engNote=$('engNote'), cancelBtn=$('cancel'), gpuChk=$('gpu');
+  var engSeg=$('eng'), engNote=$('engNote'), cancelBtn=$('cancel'), gpuChk=$('gpu'), faceChk=$('faceMode'), faceOpt=$('faceOpt');
 
   var isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
   var MAXOUT = isIOS ? 12e6 : 32e6;
@@ -252,6 +252,58 @@
     return target;
   }
 
+  // ---- face enhancement (computer only) ------------------------------------
+  // GFPGAN v1.4 on each face found in the image the model was given, pasted onto the result.
+  var FW = { wk: null, ready: null, pending: null };
+  var FACE_MODELS = { det: 'models/retinaface-mnet025.onnx',
+                      gfpgan: ['models/gfpgan-v1.4-fp16.onnx.part1', 'models/gfpgan-v1.4-fp16.onnx.part2'] };
+  function faceCall(msg, transfer){
+    return new Promise(function(res, rej){
+      FW.pending = { res: res, rej: rej };
+      FW.wk.postMessage(msg, transfer || []);
+    });
+  }
+  function faceWorker(onNote){
+    if (FW.ready) return FW.ready;
+    FW.wk = new Worker('face-worker.js?v=1');
+    FW.wk.onmessage = function(e){
+      var m = e.data;
+      if (m.type === 'progress') { if (onNote) onNote('بنحمّل موديل الوشوش (١٧٠ ميجا، أول مرة بس)… ' + m.part + '/' + m.of); return; }
+      var p = FW.pending; FW.pending = null;
+      if (!p) return;
+      if (m.type === 'error') p.rej(new Error(m.message)); else p.res(m);
+    };
+    FW.wk.onerror = function(er){ var p = FW.pending; FW.pending = null; if (p) p.rej(new Error('face worker: ' + ((er && er.message) || 'load error'))); };
+    FW.ready = faceCall({ type: 'init', ortJs: ORT_JS_URL, ortBase: ORT_BASE_URL, detUrl: FACE_MODELS.det,
+                          gfpganUrls: FACE_MODELS.gfpgan, gpu: USE_GPU, threads: threadCount(1) })
+      .catch(function(err){ try { FW.wk.terminate(); } catch (e) {} FW.wk = null; FW.ready = null; throw err; });
+    return FW.ready;
+  }
+  async function enhanceFaces(work, out, k, onNote){
+    await faceWorker(onNote);
+    var w = work.width, h = work.height;
+    var full = work.getContext('2d').getImageData(0, 0, w, h).data;
+    // find faces on a copy no bigger than 1280 px, crop them from the full image
+    var f = Math.min(1, 1280 / Math.max(w, h)), smw = Math.max(1, Math.round(w * f)), smh = Math.max(1, Math.round(h * f));
+    var sc = document.createElement('canvas'); sc.width = smw; sc.height = smh;
+    var sctx = sc.getContext('2d'); sctx.imageSmoothingEnabled = true; sctx.imageSmoothingQuality = 'high';
+    sctx.drawImage(work, 0, 0, smw, smh);
+    var small = sctx.getImageData(0, 0, smw, smh).data;
+    var found = await faceCall({ type: 'find', buf: full.buffer, w: w, h: h, small: small.buffer, smw: smw, smh: smh, f: smw / w },
+                               [full.buffer, small.buffer]);
+    var octx = out.getContext('2d'), n = found.faces.length;
+    for (var i = 0; i < n; i++) {
+      if (onNote) onNote('بنحسّن الوشوش… ' + (i + 1) + ' من ' + n);
+      var r = await faceCall({ type: 'restore', lm: found.faces[i].lm, k: k, W: out.width, H: out.height });
+      var b = r.box; if (!b[2] || !b[3]) continue;
+      var region = octx.getImageData(b[0], b[1], b[2], b[3]);
+      var p = await faceCall({ type: 'paste', region: region.data.buffer, rx: b[0], ry: b[1], rw: b[2], rh: b[3], face: r.face, Mo: r.Mo },
+                             [region.data.buffer, r.face]);
+      octx.putImageData(new ImageData(new Uint8ClampedArray(p.region), b[2], b[3]), b[0], b[1]);
+    }
+    return n;
+  }
+
   function unsharp(canvas, amount){
     if (!(amount > 0)) return;
     var ctx = canvas.getContext('2d');
@@ -447,6 +499,17 @@
         setProgress(p, 'بنكبّر… ' + Math.round(rate * 100) + '%' + (rate < 1 && eta > 800 ? ' · فاضل حوالي ' + fmtT(eta) : ''));
         document.title = Math.round(rate * 100) + '% · مكبّر الصور';
       }, function(){ return st.cancel; }, afterC);
+      var faceNote = '';
+      if (faceChk && faceChk.checked && !LOW && eng.id === 'best' && !st.cancel) {
+        setProgress(0.95, 'بندوّر على الوشوش…');
+        try {
+          var nf = await enhanceFaces(work, afterC, net, function(msg){ setProgress(0.95, msg); });
+          faceNote = nf ? ('حسّنت ' + nf + (nf === 1 ? ' وش. ' : ' وشوش. ')) : 'ملقتش وشوش واضحة في الصورة. ';
+        } catch (ferr) {
+          console.error(ferr);
+          faceNote = 'تحسين الوشوش ما اشتغلش المرة دي، والصورة متكبّرة عادي. ';
+        }
+      }
       work = null;
       var outW = plan.outW, outH = plan.outH;
       st.outW = outW; st.outH = outH; st.scale = net;
@@ -461,7 +524,7 @@
       result.scrollIntoView({behavior:'smooth', block:'start'});
       var sizeNote = plan.scaled ? ('كبّرتها بمقاس ' + outW + ' × ' + outH + ' لأن ذاكرة الجهاز مش مسامحة أكتر من كده (بدل ' + (st.w * net) + ' × ' + (st.h * net) + '). ') : '';
       var epNote = (WK.ep === 'webgpu') ? ' (على كرت الشاشة)' : '';
-      show('ok', 'خلصت في ' + secs + ' ثانية. ' + autoNote + sizeNote + 'النتيجة: ' + outW + ' × ' + outH + ' بكسل (كانت ' + st.w + ' × ' + st.h + '). الموديل: ' + eng.label + epNote + '.');
+      show('ok', 'خلصت في ' + secs + ' ثانية. ' + autoNote + faceNote + sizeNote + 'النتيجة: ' + outW + ' × ' + outH + ' بكسل (كانت ' + st.w + ' × ' + st.h + '). الموديل: ' + eng.label + epNote + '.');
     } catch(err) {
       if (String((err && err.message) || err) === 'cancelled') {
         bar.classList.remove('show');
@@ -532,6 +595,7 @@
         fast: 'أسرع (جودة أقل بوضوح): موديل أخف بيكبّر ٢× بسرعة، بس بيدوّب تفاصيل النصوص والخطوط والوشوش. استخدمه بس لو الذاكرة مش مسامحة أو مستعجل جدًا.'
       };
       engNote.innerHTML = (NOTES[st.engine] || '') + outTxt;
+      if (faceOpt) faceOpt.style.display = (!LOW && st.engine === 'best') ? 'flex' : 'none';
     }
   }
   paintEngines();
