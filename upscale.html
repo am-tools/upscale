@@ -97,6 +97,8 @@
   .seg.eng{margin-top:16px;gap:10px}
   .seg.eng button{flex:1 1 0;min-height:62px;padding:10px 8px;font-size:15px;line-height:1.35;white-space:normal}
   .seg.eng button small{display:block;margin-top:5px;font-size:12px;line-height:1.4}
+  .ext{display:block;margin-top:10px;padding:11px 12px;border-radius:12px;border:1px solid var(--line);background:#fff;color:var(--brand-dark);text-align:center;font-weight:600;font-size:15px;text-decoration:none}
+  .ext small{display:block;font-weight:400;color:var(--muted);font-size:12px;margin-top:3px}
   .cancel{display:none;margin-top:10px;width:100%;padding:10px;border-radius:12px;border:1px solid var(--line);background:#fff;color:var(--muted);font:inherit;font-size:14px;cursor:pointer}
   .cancel.show{display:block}
 </style>
@@ -128,6 +130,7 @@
       <button data-eng="text">تصميمات وكلام <small>x4plus + تنضيف حوالين الحروف</small></button>
     </div>
     <div class="hint" id="engNote"></div>
+    <a class="ext" href="https://upsampler.com/free-text-in-image-upscaler-no-signup" target="_blank" rel="noopener noreferrer">جرّب Upsampler للكلام (مجاني) ↗<small>بيفتح موقع Upsampler في صفحة جديدة، مش تابع لـ AM Tools</small></a>
 
     <label class="opt"><input type="checkbox" id="sharpen"> زيادة حدّة خفيفة بعد التكبير (اختياري — بيزوّد الإحساس بالرسمة، سيبها فاضية لو عايز نتيجة طبيعية)</label>
     <button class="go" id="go" disabled>كبّر الصورة</button>
