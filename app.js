@@ -57,7 +57,7 @@
   // «أعلى جودة»: ٤× على الكمبيوتر، وعلى الموبايل ٤× لو النتيجة تتشال، وإلا ٢×
   // (بنشغّل موديل ٤× ونرجّع كل ٢×٢ بكسل لبكسل واحد). الوضع السريع دايمًا ٢×.
   function netScaleFor(engine, w, h){
-    if (engine !== 'best') return 2;
+    if (!ENGINES[engine].full) return 2;
     if (!LOW) return 4;
     var step = (LADDER[st.stepIdx || 0] || 1);
     // what the model will actually get after the input guard, then: does 4x of that fit?
@@ -91,7 +91,7 @@
   }
 
   var ENGINES = {
-    best: { id:'best', label:'Real-ESRGAN x4plus', mb:'67 ميجا',
+    best: { id:'best', full:true, label:'Real-ESRGAN x4plus', mb:'67 ميجا',
       urls:[
         'https://huggingface.co/thisismert/real-esrgan-onnx/resolve/main/onnx/RealESRGAN_x4plus.onnx',
         'https://huggingface.co/vikasghodke/real-esrgan-onnx/resolve/main/onnx/RealESRGAN_x4plus.onnx'
@@ -104,6 +104,10 @@
       ],
       gpu:{tile:192, m:24}, gpuLow:{tile:128, m:24}, wasm:{tile:192, m:16}, wasmLow:{tile:128, m:16}, maxWorkers:4 }
   };
+
+  // «تصميمات وكلام»: نفس موديل x4plus بنفس الإعدادات، وبعده تنضيف حوالين الحروف.
+  // وضع لوحده، فالصور العادية بتفضل زي ما هي بالظبط.
+  ENGINES.text = Object.assign({}, ENGINES.best, { id:'text', text:true, label:'Real-ESRGAN x4plus + تنضيف الكلام' });
 
   var st = {file:null, src:null, w:0, h:0, scale:2, engine:'best', busy:false, cancel:false,
             outW:0, outH:0, urlJpg:null, urlPng:null, ep:'', kFactor:1, retried:false, stepIdx:0, retrying:false};
@@ -165,7 +169,7 @@
     return new Promise(function(res, rej){
       var list = [], ready = 0, failed = false;
       for (var i = 0; i < n; i++) (function(){
-        var wk = new Worker('worker.js?v=23');
+        var wk = new Worker('worker.js?v=24');
         var slot = { wk: wk, job: null, ep: '' };
         wk.onmessage = function(e){
           var m = e.data;
@@ -173,7 +177,7 @@
             slot.ep = m.ep;
             ready++;
             if (ready === n) {
-              WK.list = list; WK.engId = eng.id; WK.gpu = gpu;
+              WK.list = list; WK.engId = eng.id; WK.modelUrl = eng.urls[0]; WK.gpu = gpu;
               WK.ep = list.every(function(s){ return s.ep === 'webgpu'; }) ? 'webgpu' : 'wasm';
               res(list);
             }
@@ -199,7 +203,7 @@
     return new Promise(function(res, rej){
       var t = timeoutMs ? setTimeout(function(){ slot.job = null; rej(new Error('slow-start')); }, timeoutMs) : null;
       slot.job = function(m){ if (t) clearTimeout(t); res(m); };
-      slot.wk.postMessage({ type: 'tile', id: job.id, x0: job.x0, y0: job.y0, x1: job.x1, y1: job.y1, m: job.margin, p: job.p, scale: job.scale });
+      slot.wk.postMessage({ type: 'tile', id: job.id, x0: job.x0, y0: job.y0, x1: job.x1, y1: job.y1, m: job.margin, p: job.p, scale: job.scale, text: job.text });
     });
   }
 
@@ -217,7 +221,7 @@
     for (var yi = 0; yi < ys.length; yi++) {
       for (var xi = 0; xi < xs.length; xi++) {
         var x0 = xs[xi], y0 = ys[yi];
-        jobs.push({ id: id++, x0: x0, y0: y0, x1: Math.min(x0 + TILE, w), y1: Math.min(y0 + TILE, h), margin: M, p: P, scale: scale });
+        jobs.push({ id: id++, x0: x0, y0: y0, x1: Math.min(x0 + TILE, w), y1: Math.min(y0 + TILE, h), margin: M, p: P, scale: scale, text: !!eng.text });
       }
     }
     var slots = WK.list;
@@ -344,7 +348,7 @@
     var hint = '', kind = 'ok';
     // measured on a CPU-only browser: about 115 s per megapixel for the light model,
     // about 1600 s per megapixel for x4plus
-    var rate = (st.engine === 'best') ? 1600 : 115;
+    var rate = ENGINES[st.engine].full ? 1600 : 115;
     var est = Math.round((pl.sw * pl.sh) / 1e6 * rate);
     if (USE_GPU) {
       hint = 'هنستخدم كرت الشاشة، فهيبقى أسرع بكتير من المعالج. هتطلع ' + pl.outW + ' × ' + pl.outH + ' بكسل، والوقت الفاضل هيبان بعد أول جزء.';
@@ -411,14 +415,14 @@
       var n = Math.min(eng.maxWorkers, Math.max(1, (navigator.hardwareConcurrency || 2)));
       var wq = parseInt(new URLSearchParams(location.search).get('w') || '0', 10);
       if (wq > 0) n = Math.min(eng.maxWorkers, wq);
-      if (eng.id === 'best' && CORES >= 6 && MEMGB >= 8) n = 3;
+      if (eng.full && CORES >= 6 && MEMGB >= 8) n = 3;
       if (LOW && !wq) n = Math.min(2, Math.max(1, Math.floor(CORES / 2)));
       // the full model on a phone: one worker (it gets all the threads), so two copies of
       // the model and their tile buffers never sit in memory at the same time
-      if (LOW && !wq && eng.id === 'best') n = 1;
+      if (LOW && !wq && eng.full) n = 1;
       // one graphics card: a single worker feeds it, more would only compete for it
       if (USE_GPU) n = 1;
-      if (WK.engId !== eng.id || !WK.list.length || WK.gpu !== USE_GPU) {
+      if (WK.modelUrl !== eng.urls[0] || !WK.list.length || WK.gpu !== USE_GPU) {
         for (var wi = 0; wi < WK.list.length; wi++) { try { WK.list[wi].wk.terminate(); } catch (e) {} }
         WK.list = [];
         await initWorkers(eng, n, USE_GPU, function(msg){ setProgress(0.02, msg); });
@@ -522,9 +526,12 @@
     if (engNote) {
       var outTxt = '';
       if (st.src) { var pl2 = planForEngine(st.engine, st.w, st.h); outTxt = ' · هتطلع ' + pl2.outW + ' × ' + pl2.outH; }
-      engNote.innerHTML = ((st.engine === 'best')
-        ? 'أعلى جودة (الافتراضي): موديل Real-ESRGAN x4plus، بيشتغل على الصورة بمقاسها الكامل. على الكمبيوتر بيكبّر ٤×، وعلى الموبايل ٤× لو الصورة صغيرة و٢× لو كبيرة. بيستخدم كرت الشاشة لو المتصفح بيسمح (آيفون بـ iOS 26 أو أحدث). تحميله ٦٧ ميجا أول مرة.'
-        : 'أسرع (جودة أقل بوضوح): موديل أخف بيكبّر ٢× بسرعة، بس بيدوّب تفاصيل النصوص والخطوط والوشوش. استخدمه بس لو الذاكرة مش مسامحة أو مستعجل جدًا.') + outTxt;
+      var NOTES = {
+        best: 'أعلى جودة (الافتراضي): موديل Real-ESRGAN x4plus، بيشتغل على الصورة بمقاسها الكامل. على الكمبيوتر بيكبّر ٤×، وعلى الموبايل ٤× لو الصورة صغيرة و٢× لو كبيرة. بيستخدم كرت الشاشة لو المتصفح بيسمح (آيفون بـ iOS 26 أو أحدث). تحميله ٦٧ ميجا أول مرة.',
+        text: 'تصميمات وكلام: نفس موديل «أعلى جودة»، وبعده بينضّف الدوشة والنقط والهالات اللي حوالين الحروف عشان الكلام يطلع حاد. مناسب للدعوات والبوسترات والتصميمات اللي فيها كلام غامق على خلفية فاتحة. للصور العادية استخدم «أعلى جودة».',
+        fast: 'أسرع (جودة أقل بوضوح): موديل أخف بيكبّر ٢× بسرعة، بس بيدوّب تفاصيل النصوص والخطوط والوشوش. استخدمه بس لو الذاكرة مش مسامحة أو مستعجل جدًا.'
+      };
+      engNote.innerHTML = (NOTES[st.engine] || '') + outTxt;
     }
   }
   paintEngines();
