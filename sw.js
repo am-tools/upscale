@@ -95,7 +95,8 @@ self.addEventListener('fetch', function(event){
       } catch (e) { return new Response('offline', { status: 503 }); }
     }
     var base = null;
-    if (isCdn(req.url) || /^https:\/\/huggingface\.co\//.test(req.url)) {
+    // same-origin model files (the face models) are cached like the CDN ones: their names change when they do
+    if (isCdn(req.url) || /^https:\/\/huggingface\.co\//.test(req.url) || /\/models\/[^\/?]+\.onnx(\.part\d)?(\?|$)/.test(req.url)) {
       var c2 = await caches.open(CACHE);
       var h2 = await c2.match(req.url);
       if (h2) { base = h2; }
