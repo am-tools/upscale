@@ -25,14 +25,19 @@
   // حاجتين بيستهلكوا الذاكرة: شغل الموديل نفسه (بيكسل الدخل) وكانفس النتيجة.
   // الحدّين لازم يتحكموا مع بعض، وإلا النتيجة ٢× على صورة كبيرة تفوّت على الموديل
   // دخل أكبر من اللي الجهاز استحملّه.
+  // Output canvas: iPhone Safari allows up to about 16.7 MP per canvas; we stay under it.
   function outCeiling(){
     if (qs.get('cap')) return parseInt(qs.get('cap'), 10);
-    if (isIOS || LOW) return 7.0e6;
+    if (isIOS) return 12e6;
+    if (LOW) return 10e6;
     if (MEMGB <= 6) return 10e6;
     return 24e6;
   }
+  // Model input: tiling keeps memory flat, so this only guards against runs that would
+  // take far too long. The graphics card (WebGPU) is many times faster than the CPU.
   function inCeiling(){
     if (qs.get('incap')) return parseInt(qs.get('incap'), 10);
+    if (USE_GPU) return LOW ? 3.0e6 : 8.0e6;
     if (isIOS || LOW) return 0.6e6;
     return 6.0e6;
   }
@@ -47,20 +52,29 @@
     var sw = Math.max(1, Math.floor(w * k * f)), sh = Math.max(1, Math.floor(h * k * f));
     return { sw: sw, sh: sh, outW: sw * scale, outH: sh * scale, scaled: f < 0.999 || k !== 1 };
   }
-  // النتيجة النهائية اللي بنسلّمها: «أعلى جودة» على الموبايل ٢× (بنصغّر الدخل للنص
-  // ونشغّل نفس موديل ٤×، فالشغل والذاكرة بينزلوا للربع)، وعلى الكمبيوتر ٤×.
-  // الوضع السريع دايمًا ٢× بموديله الأخف.
-  function netScaleFor(engine){ return (engine === 'best') ? (LOW ? 2 : 4) : 2; }
+  // الموديل دايمًا بيشوف الصورة بمقاسها الكامل (من غير ما نصغّرها الأول)، وده اللي
+  // بيفرق في الجودة: النسخة القديمة كانت بتصغّر الصورة للنص على الموبايل قبل التكبير.
+  // «أعلى جودة»: ٤× على الكمبيوتر، وعلى الموبايل ٤× لو النتيجة تتشال، وإلا ٢×
+  // (بنشغّل موديل ٤× ونرجّع كل ٢×٢ بكسل لبكسل واحد). الوضع السريع دايمًا ٢×.
+  function netScaleFor(engine, w, h){
+    if (engine !== 'best') return 2;
+    if (!LOW) return 4;
+    var step = (LADDER[st.stepIdx || 0] || 1);
+    // what the model will actually get after the input guard, then: does 4x of that fit?
+    var inPx = Math.min(w * h, inCeiling() * step);
+    return (inPx * 16 <= outCeiling() * step) ? 4 : 2;
+  }
   function planForEngine(engine, w, h){
-    var ms = (engine === 'best') ? 4 : 2;
-    var net = netScaleFor(engine);
-    var pre = net / ms;
-    var p = planFor(w * pre, h * pre, ms);
-    p.net = net; p.modelScale = ms; p.pre = pre;
+    var net = netScaleFor(engine, w, h);
+    var p = planFor(w, h, net);
+    p.net = net; p.modelScale = 4; p.pre = 1;
     return p;
   }
   // A real GPU only: a software rasteriser that answers as "webgpu" is slower than the CPU path.
   var HAS_GPU = false;
+  // what the workers actually use: true only once a worker got the graphics card working
+  var USE_GPU = false;
+  var gpuReady = null;
   async function detectGPU(){
     if (!navigator.gpu) return;
     try {
@@ -72,6 +86,7 @@
       if (/swiftshader|llvmpipe|software|basic render|google/.test(txt)) return;
       if (!/intel|nvidia|amd|radeon|apple|arm|mali|adreno|qualcomm|powervr|imagination|xclipse|samsung/.test(txt)) return;
       HAS_GPU = true;
+      if (qs.get('gpu') !== '0') USE_GPU = true;
     } catch (e) { HAS_GPU = false; }
   }
 
@@ -81,13 +96,13 @@
         'https://huggingface.co/thisismert/real-esrgan-onnx/resolve/main/onnx/RealESRGAN_x4plus.onnx',
         'https://huggingface.co/vikasghodke/real-esrgan-onnx/resolve/main/onnx/RealESRGAN_x4plus.onnx'
       ],
-      gpu:{tile:224, m:24}, wasm:{tile:128, m:8}, maxWorkers:2 },
+      gpu:{tile:192, m:32}, gpuLow:{tile:128, m:24}, wasm:{tile:128, m:24}, wasmLow:{tile:96, m:24}, maxWorkers:2 },
     fast: { id:'fast', label:'realesr-general-x4v3', mb:'4.8 ميجا',
       urls:[
         'https://huggingface.co/vlad-grig/realesr-general-x4v3-onnx/resolve/main/onnx/model.onnx',
         'https://huggingface.co/CoderViking/realesr-general-x4v3-onnx/resolve/main/realesr-general-x4v3.onnx'
       ],
-      gpu:{tile:192, m:16}, wasm:{tile:192, m:12}, maxWorkers:4 }
+      gpu:{tile:192, m:24}, gpuLow:{tile:128, m:24}, wasm:{tile:192, m:16}, wasmLow:{tile:128, m:16}, maxWorkers:4 }
   };
 
   var st = {file:null, src:null, w:0, h:0, scale:2, engine:'best', busy:false, cancel:false,
@@ -139,17 +154,32 @@
     return Math.max(1, Math.min(4, Math.floor(cores / Math.max(1, n))));
   }
 
-  function initWorkers(eng, n, onNote){
+  function tileCfg(eng, gpu){
+    if (gpu) return LOW ? eng.gpuLow : eng.gpu;
+    return LOW ? eng.wasmLow : eng.wasm;
+  }
+
+  function initWorkers(eng, n, gpu, onNote){
     var THR = threadCount(n);
     if (onNote) onNote('بنجهّز ' + n + ' مسارات شغل وبنحمّل الموديل (' + eng.mb + '، أول مرة بس)…');
     return new Promise(function(res, rej){
       var list = [], ready = 0, failed = false;
       for (var i = 0; i < n; i++) (function(){
-        var wk = new Worker('worker.js?v=22');
-        var slot = { wk: wk, job: null };
+        var wk = new Worker('worker.js?v=23');
+        var slot = { wk: wk, job: null, ep: '' };
         wk.onmessage = function(e){
           var m = e.data;
-          if (m.type === 'ready') { ready++; if (ready === n) { WK.list = list; WK.engId = eng.id; res(list); } return; }
+          if (m.type === 'ready') {
+            slot.ep = m.ep;
+            ready++;
+            if (ready === n) {
+              WK.list = list; WK.engId = eng.id; WK.gpu = gpu;
+              WK.ep = list.every(function(s){ return s.ep === 'webgpu'; }) ? 'webgpu' : 'wasm';
+              res(list);
+            }
+            return;
+          }
+          if (m.type === 'ep') { slot.ep = m.ep; WK.ep = 'wasm'; return; }
           if (m.type === 'fatal') { if (!failed) { failed = true; rej(new Error(m.message)); } return; }
           if (m.type === 'tile' || m.type === 'tileerr') {
             var j = slot.job; slot.job = null;
@@ -157,7 +187,9 @@
           }
         };
         wk.onerror = function(er){ if (!failed) { failed = true; rej(new Error('worker: ' + ((er && er.message) || 'load error'))); } };
-        wk.postMessage({ type: 'init', ortJs: ORT_JS_URL, ortBase: ORT_BASE_URL, modelUrl: eng.urls[0], threads: THR });
+        var tc = tileCfg(eng, gpu);
+        wk.postMessage({ type: 'init', ortJs: ORT_JS_URL, ortBase: ORT_BASE_URL, modelUrl: eng.urls[0], threads: THR,
+                         ep: gpu ? 'webgpu' : 'wasm', p: tc.tile + 2 * tc.m });
         list.push(slot);
       })();
     });
@@ -167,15 +199,14 @@
     return new Promise(function(res, rej){
       var t = timeoutMs ? setTimeout(function(){ slot.job = null; rej(new Error('slow-start')); }, timeoutMs) : null;
       slot.job = function(m){ if (t) clearTimeout(t); res(m); };
-      slot.wk.postMessage({ type: 'tile', id: job.id, x0: job.x0, y0: job.y0, x1: job.x1, y1: job.y1, m: job.margin, scale: job.scale });
+      slot.wk.postMessage({ type: 'tile', id: job.id, x0: job.x0, y0: job.y0, x1: job.x1, y1: job.y1, m: job.margin, p: job.p, scale: job.scale });
     });
   }
 
   async function upscalePooled(src, scale, eng, onProgress, isCancelled, target){
-    var cfg = eng.wasm;
-    // low-memory devices use smaller tiles: peak memory per worker scales with tile area
-    var TILE = LOW ? (eng.id === 'best' ? 96 : 128) : cfg.tile;
-    var M = LOW ? 8 : cfg.m;
+    // the window size must match what the workers were set up with (one input shape per run)
+    var cfg = tileCfg(eng, WK.gpu);
+    var TILE = cfg.tile, M = cfg.m, P = TILE + 2 * M;
     var w = src.width, h = src.height;
     var sd = src.getContext('2d').getImageData(0, 0, w, h).data;
     var octx = target.getContext('2d');
@@ -186,7 +217,7 @@
     for (var yi = 0; yi < ys.length; yi++) {
       for (var xi = 0; xi < xs.length; xi++) {
         var x0 = xs[xi], y0 = ys[yi];
-        jobs.push({ id: id++, x0: x0, y0: y0, x1: Math.min(x0 + TILE, w), y1: Math.min(y0 + TILE, h), margin: M, scale: scale });
+        jobs.push({ id: id++, x0: x0, y0: y0, x1: Math.min(x0 + TILE, w), y1: Math.min(y0 + TILE, h), margin: M, p: P, scale: scale });
       }
     }
     var slots = WK.list;
@@ -315,10 +346,11 @@
     // about 1600 s per megapixel for x4plus
     var rate = (st.engine === 'best') ? 1600 : 115;
     var est = Math.round((pl.sw * pl.sh) / 1e6 * rate);
-    hint = 'تقدير الوقت على الجهاز ده حوالي ' + fmtT(Math.max(15, est * 1000)) + '، وهتطلع ' + pl.outW + ' × ' + pl.outH + ' بكسل.';
-    if (est > 600) kind = 'warn';
-    if (st.engine === 'best' && pl.net === 2) {
-      hint += ' على الموبايل بنعمل النتيجة ٢× (بنصغّر الصورة للنص ونشغّل موديل ٤×) — نفس الموديل، وربع الشغل والذاكرة.';
+    if (USE_GPU) {
+      hint = 'هنستخدم كرت الشاشة، فهيبقى أسرع بكتير من المعالج. هتطلع ' + pl.outW + ' × ' + pl.outH + ' بكسل، والوقت الفاضل هيبان بعد أول جزء.';
+    } else {
+      hint = 'تقدير الوقت على الجهاز ده حوالي ' + fmtT(Math.max(15, est * 1000)) + '، وهتطلع ' + pl.outW + ' × ' + pl.outH + ' بكسل.';
+      if (est > 600) kind = 'warn';
     }
     if (pl.scaled) {
       hint = 'الصورة دي أكبر من اللي ذاكرة الجهاز ده تقدر عليه، فهنكبّرها بمقاس ' + pl.outW + ' × ' + pl.outH +
@@ -366,27 +398,36 @@
     result.classList.remove('show');
     cmp.classList.remove('show');
     var eng = ENGINES[st.engine];
-    var scale = (st.engine === 'best') ? 4 : 2, autoNote = '';
+    var autoNote = '';
     if (!st.retrying) st.stepIdx = 0;
     st.retrying = false;
-    var plan = planForEngine(st.engine, st.w, st.h);
-    var net = plan.net;
+    var plan = null, net = 2, scale = 2;
     var t0 = performance.now();
     try {
       if (window.Notification && Notification.permission === 'default') { try { Notification.requestPermission(); } catch (e) {} }
       keepAwake();
       setProgress(0.01, 'بنجهّز الموديل…');
+      if (gpuReady) await gpuReady;
       var n = Math.min(eng.maxWorkers, Math.max(1, (navigator.hardwareConcurrency || 2)));
       var wq = parseInt(new URLSearchParams(location.search).get('w') || '0', 10);
       if (wq > 0) n = Math.min(eng.maxWorkers, wq);
       if (eng.id === 'best' && CORES >= 6 && MEMGB >= 8) n = 3;
       if (LOW && !wq) n = Math.min(2, Math.max(1, Math.floor(CORES / 2)));
-      if (WK.engId !== eng.id || !WK.list.length) {
+      // the full model on a phone: one worker (it gets all the threads), so two copies of
+      // the model and their tile buffers never sit in memory at the same time
+      if (LOW && !wq && eng.id === 'best') n = 1;
+      // one graphics card: a single worker feeds it, more would only compete for it
+      if (USE_GPU) n = 1;
+      if (WK.engId !== eng.id || !WK.list.length || WK.gpu !== USE_GPU) {
         for (var wi = 0; wi < WK.list.length; wi++) { try { WK.list[wi].wk.terminate(); } catch (e) {} }
         WK.list = [];
-        await initWorkers(eng, n, function(msg){ setProgress(0.02, msg); });
+        await initWorkers(eng, n, USE_GPU, function(msg){ setProgress(0.02, msg); });
       }
-      st.ep = 'wasm';
+      // the card was offered but did not pass the worker's check: plan for the CPU from now on
+      if (USE_GPU && WK.ep !== 'webgpu') USE_GPU = false;
+      st.ep = WK.ep || 'wasm';
+      plan = planForEngine(st.engine, st.w, st.h);
+      net = plan.net; scale = net;
       var work = st.src;
       if (plan.sw !== st.w || plan.sh !== st.h) {
         work = document.createElement('canvas');
@@ -415,7 +456,8 @@
       result.classList.add('show');
       result.scrollIntoView({behavior:'smooth', block:'start'});
       var sizeNote = plan.scaled ? ('كبّرتها بمقاس ' + outW + ' × ' + outH + ' لأن ذاكرة الجهاز مش مسامحة أكتر من كده (بدل ' + (st.w * net) + ' × ' + (st.h * net) + '). ') : '';
-      show('ok', 'خلصت في ' + secs + ' ثانية. ' + autoNote + sizeNote + 'النتيجة: ' + outW + ' × ' + outH + ' بكسل (كانت ' + st.w + ' × ' + st.h + '). الموديل: ' + eng.label + '.');
+      var epNote = (WK.ep === 'webgpu') ? ' (على كرت الشاشة)' : '';
+      show('ok', 'خلصت في ' + secs + ' ثانية. ' + autoNote + sizeNote + 'النتيجة: ' + outW + ' × ' + outH + ' بكسل (كانت ' + st.w + ' × ' + st.h + '). الموديل: ' + eng.label + epNote + '.');
     } catch(err) {
       if (String((err && err.message) || err) === 'cancelled') {
         bar.classList.remove('show');
@@ -481,12 +523,12 @@
       var outTxt = '';
       if (st.src) { var pl2 = planForEngine(st.engine, st.w, st.h); outTxt = ' · هتطلع ' + pl2.outW + ' × ' + pl2.outH; }
       engNote.innerHTML = ((st.engine === 'best')
-        ? 'أعلى جودة (الافتراضي): موديل Real-ESRGAN x4plus. على الكمبيوتر بيكبّر ٤×، وعلى الموبايل بنسلّم ٢× بنفس الموديل (بنصغّر الصورة للنص الأول) عشان الذاكرة. تحميله ٦٧ ميجا أول مرة، وبياخد وقت أطول من الوضع السريع.'
+        ? 'أعلى جودة (الافتراضي): موديل Real-ESRGAN x4plus، بيشتغل على الصورة بمقاسها الكامل. على الكمبيوتر بيكبّر ٤×، وعلى الموبايل ٤× لو الصورة صغيرة و٢× لو كبيرة. بيستخدم كرت الشاشة لو المتصفح بيسمح (آيفون بـ iOS 26 أو أحدث). تحميله ٦٧ ميجا أول مرة.'
         : 'أسرع (جودة أقل بوضوح): موديل أخف بيكبّر ٢× بسرعة، بس بيدوّب تفاصيل النصوص والخطوط والوشوش. استخدمه بس لو الذاكرة مش مسامحة أو مستعجل جدًا.') + outTxt;
     }
   }
   paintEngines();
-  detectGPU().then(function(){ paintEngines(); });
+  gpuReady = detectGPU().then(function(){ if (st.src && !st.busy) ready(); else paintEngines(); });
   picker.addEventListener('change', function(e){ acceptFile(e.target.files && e.target.files[0]); });
   ['dragenter','dragover'].forEach(function(ev){ drop.addEventListener(ev, function(e){ e.preventDefault(); drop.classList.add('hot'); }); });
   ['dragleave','drop'].forEach(function(ev){ drop.addEventListener(ev, function(e){ e.preventDefault(); drop.classList.remove('hot'); }); });
