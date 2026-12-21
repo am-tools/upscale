@@ -51,6 +51,90 @@ async function useWasm(){
   ep = 'wasm';
 }
 
+/* Clean-up for designs with text (dark letters on a light background), run on each tile
+   after the model. The model turns JPEG noise around letters into faint grey hairlines,
+   specks and light rings. Near letters only:
+   - nothing may be brighter than the paper around it (removes the light rings),
+   - faint grey pixels that don't touch a letter, and tiny isolated dark specks, become paper.
+   Away from letters (soft shadows, photos) only the "no brighter than the paper" rule applies,
+   which also keeps the background's original tone. */
+function sepWin(a, W, H, r, isMax){
+  var t = new Float32Array(a.length), o = new Float32Array(a.length), x, y, k, v, b;
+  for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
+    b = a[y * W + x];
+    for (k = Math.max(0, x - r); k <= Math.min(W - 1, x + r); k++) { v = a[y * W + k]; if (isMax ? v > b : v < b) b = v; }
+    t[y * W + x] = b;
+  }
+  for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
+    b = t[y * W + x];
+    for (k = Math.max(0, y - r); k <= Math.min(H - 1, y + r); k++) { v = t[k * W + x]; if (isMax ? v > b : v < b) b = v; }
+    o[y * W + x] = b;
+  }
+  return o;
+}
+function median3(a, W, H){
+  var o = new Float32Array(a.length), n = new Float32Array(9), x, y, dx, dy, c, i, j, t;
+  for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
+    c = 0;
+    for (dy = -1; dy <= 1; dy++) for (dx = -1; dx <= 1; dx++) {
+      var yy = Math.min(H - 1, Math.max(0, y + dy)), xx = Math.min(W - 1, Math.max(0, x + dx));
+      n[c++] = a[yy * W + xx];
+    }
+    for (i = 1; i < 9; i++) { t = n[i]; j = i - 1; while (j >= 0 && n[j] > t) { n[j + 1] = n[j]; j--; } n[j + 1] = t; }
+    o[y * W + x] = n[4];
+  }
+  return o;
+}
+function textClean(rgba, cw, ch, inp, P, offX, offY, scale){
+  var plane = P * P, c, i, x, y;
+  var paper = [], L = new Float32Array(plane);
+  for (c = 0; c < 3; c++) {
+    var ch255 = new Float32Array(plane);
+    for (i = 0; i < plane; i++) ch255[i] = inp[c * plane + i] * 255;
+    paper.push(sepWin(median3(ch255, P, P), P, P, 3, true));
+  }
+  for (i = 0; i < plane; i++) L[i] = 255 * (0.299 * inp[i] + 0.587 * inp[plane + i] + 0.114 * inp[2 * plane + i]);
+  var ink = sepWin(L, P, P, 4, false);
+  var n = cw * ch, d = new Float32Array(n), near = new Uint8Array(n), src = new Int32Array(n);
+  for (y = 0; y < ch; y++) for (x = 0; x < cw; x++) {
+    var k = y * cw + x, si = (offY + ((y / scale) | 0)) * P + offX + ((x / scale) | 0), o = k * 4;
+    src[k] = si;
+    var pr = paper[0][si], pg = paper[1][si], pb = paper[2][si];
+    if (rgba[o] > pr) rgba[o] = pr;
+    if (rgba[o + 1] > pg) rgba[o + 1] = pg;
+    if (rgba[o + 2] > pb) rgba[o + 2] = pb;
+    var lp = 0.299 * pr + 0.587 * pg + 0.114 * pb;
+    near[k] = (lp - ink[si]) > 80 ? 1 : 0;
+    d[k] = lp - (0.299 * rgba[o] + 0.587 * rgba[o + 1] + 0.114 * rgba[o + 2]);
+  }
+  for (y = 0; y < ch; y++) for (x = 0; x < cw; x++) {
+    var k2 = y * cw + x;
+    if (!near[k2]) continue;
+    var dv = d[k2], w = 0;
+    if (dv < 90) {
+      var touching = false;
+      for (var a = -1; a <= 1 && !touching; a++) for (var b = -1; b <= 1; b++) {
+        var yy = y + a, xx = x + b;
+        if (yy >= 0 && yy < ch && xx >= 0 && xx < cw && d[yy * cw + xx] > 150) { touching = true; break; }
+      }
+      if (!touching) w = 1;
+    }
+    if (!w && dv > 60) {
+      var cnt = 0;
+      for (var a2 = -2; a2 <= 2; a2++) for (var b2 = -2; b2 <= 2; b2++) {
+        var y2 = y + a2, x2 = x + b2;
+        if (y2 >= 0 && y2 < ch && x2 >= 0 && x2 < cw && d[y2 * cw + x2] > 60) cnt++;
+      }
+      if (cnt <= 4) w = 1;
+    }
+    if (!w && dv < 16) w = Math.min(1, (16 - dv) / 8);
+    if (w > 0) {
+      var o2 = k2 * 4, s2 = src[k2];
+      for (c = 0; c < 3; c++) rgba[o2 + c] = rgba[o2 + c] * (1 - w) + paper[c][s2] * w;
+    }
+  }
+}
+
 async function runTile(m){
   var x0 = m.x0, y0 = m.y0, x1 = m.x1, y1 = m.y1, P = m.p, S = 4, scale = m.scale;
   // fixed-size window around the tile, moved inward at the image edges
@@ -104,6 +188,7 @@ async function runTile(m){
       }
     }
   }
+  if (m.text) textClean(rgba, cw, ch, inp, P, x0 - tx0, y0 - ty0, scale);
   return { rgba: rgba, w: cw, h: ch };
 }
 

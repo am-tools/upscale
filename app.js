@@ -5,7 +5,7 @@
   var goBtn=$('go'), bar=$('bar'), fill=$('fill'), lbl=$('lbl'), note=$('note'), result=$('result');
   var afterC=$('afterCanvas'), beforeC=$('beforeCanvas'), tabs=$('tabs'), dlJpg=$('dlJpg'), dlPng=$('dlPng'), again=$('again');
   var seg=$('seg'), cmp=$('cmp'), cmpBefore=$('cmpBefore'), cmpAfter=$('cmpAfter'), sharpenChk=$('sharpen');
-  var engSeg=$('eng'), engNote=$('engNote'), cancelBtn=$('cancel'), gpuChk=$('gpu');
+  var engSeg=$('eng'), engNote=$('engNote'), cancelBtn=$('cancel'), gpuChk=$('gpu'), textChk=$('textMode');
 
   var isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
   var MAXOUT = isIOS ? 12e6 : 32e6;
@@ -165,7 +165,7 @@
     return new Promise(function(res, rej){
       var list = [], ready = 0, failed = false;
       for (var i = 0; i < n; i++) (function(){
-        var wk = new Worker('worker.js?v=23');
+        var wk = new Worker('worker.js?v=24');
         var slot = { wk: wk, job: null, ep: '' };
         wk.onmessage = function(e){
           var m = e.data;
@@ -199,7 +199,7 @@
     return new Promise(function(res, rej){
       var t = timeoutMs ? setTimeout(function(){ slot.job = null; rej(new Error('slow-start')); }, timeoutMs) : null;
       slot.job = function(m){ if (t) clearTimeout(t); res(m); };
-      slot.wk.postMessage({ type: 'tile', id: job.id, x0: job.x0, y0: job.y0, x1: job.x1, y1: job.y1, m: job.margin, p: job.p, scale: job.scale });
+      slot.wk.postMessage({ type: 'tile', id: job.id, x0: job.x0, y0: job.y0, x1: job.x1, y1: job.y1, m: job.margin, p: job.p, scale: job.scale, text: job.text });
     });
   }
 
@@ -217,7 +217,7 @@
     for (var yi = 0; yi < ys.length; yi++) {
       for (var xi = 0; xi < xs.length; xi++) {
         var x0 = xs[xi], y0 = ys[yi];
-        jobs.push({ id: id++, x0: x0, y0: y0, x1: Math.min(x0 + TILE, w), y1: Math.min(y0 + TILE, h), margin: M, p: P, scale: scale });
+        jobs.push({ id: id++, x0: x0, y0: y0, x1: Math.min(x0 + TILE, w), y1: Math.min(y0 + TILE, h), margin: M, p: P, scale: scale, text: !!(textChk && textChk.checked) });
       }
     }
     var slots = WK.list;
@@ -526,6 +526,12 @@
         ? 'أعلى جودة (الافتراضي): موديل Real-ESRGAN x4plus، بيشتغل على الصورة بمقاسها الكامل. على الكمبيوتر بيكبّر ٤×، وعلى الموبايل ٤× لو الصورة صغيرة و٢× لو كبيرة. بيستخدم كرت الشاشة لو المتصفح بيسمح (آيفون بـ iOS 26 أو أحدث). تحميله ٦٧ ميجا أول مرة.'
         : 'أسرع (جودة أقل بوضوح): موديل أخف بيكبّر ٢× بسرعة، بس بيدوّب تفاصيل النصوص والخطوط والوشوش. استخدمه بس لو الذاكرة مش مسامحة أو مستعجل جدًا.') + outTxt;
     }
+  }
+  if (textChk) {
+    var saved = null;
+    try { saved = localStorage.getItem('upscale-text'); } catch (e) {}
+    textChk.checked = saved === null ? LOW : saved === '1';
+    textChk.addEventListener('change', function(){ try { localStorage.setItem('upscale-text', textChk.checked ? '1' : '0'); } catch (e) {} });
   }
   paintEngines();
   gpuReady = detectGPU().then(function(){ if (st.src && !st.busy) ready(); else paintEngines(); });
