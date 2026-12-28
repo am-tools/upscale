@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>AM Tools</title>
+<style>
+body{margin:0;background:#f4f6f9;color:#0f1f3d;font:16px/1.6 system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif}
+form{min-height:85vh;display:grid;place-content:center;justify-items:center;gap:14px;padding:24px;text-align:center}
+h1{margin:0;font-size:28px}
+input,button{width:min(78vw,300px);min-height:52px;border-radius:14px;font:inherit;font-size:18px;text-align:center;box-sizing:border-box}
+input{background:#fff;border:1.5px solid #c3ccda;color:inherit}button{background:#0f1f3d;border:0;color:#fff;font-weight:700}
+p{min-height:26px;margin:0;color:#b3261e}
+</style>
+</head>
+<body>
+<form id="gate" hidden><h1>AM Tools</h1>
+<input id="pass" type="password" inputmode="numeric" maxlength="4" autocomplete="current-password" placeholder="الباسورد (4 أرقام)" aria-label="الباسورد" dir="ltr">
+<button>دخول</button><p id="msg" role="alert"></p></form>
+<noscript>لازم تشغّل JavaScript.</noscript>
+<script>
+(async () => {
+  const LOCKED = {/*data*/};
+  const KEY = 'amtools.key', b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+  const gate = document.getElementById('gate'), msg = document.getElementById('msg');
+  const open = async bits => {
+    const key = await crypto.subtle.importKey('raw', bits, 'AES-GCM', false, ['decrypt']);
+    return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(LOCKED.iv) }, key, b64(LOCKED.box)));
+  };
+  // Only replace the page once it has finished loading; earlier, write() would append to this one.
+  const loaded = new Promise(ok => document.readyState === 'complete' ? ok() : addEventListener('load', () => setTimeout(ok)));
+  const show = async html => { await loaded; document.open(); document.write(html); document.close(); };
+  gate.onsubmit = async e => {
+    e.preventDefault();
+    const pass = document.getElementById('pass').value.trim().replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));
+    if (!pass) return;
+    msg.textContent = 'ثانية واحدة...';
+    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveBits']);
+    const bits = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: b64(LOCKED.salt), iterations: LOCKED.n }, base, 256));
+    let html;
+    try { html = await open(bits); } catch (err) { msg.textContent = 'الباسورد غلط'; return; }
+    try { localStorage.setItem(KEY, btoa(String.fromCharCode(...bits))); } catch (err) { }
+    show(html);
+  };
+  let html;
+  try { html = await open(b64(localStorage.getItem(KEY))); } catch (err) { gate.hidden = false; return; }
+  show(html);
+})();
+</script>
+</body>
+</html>

@@ -2,53 +2,51 @@
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>AM Tools · أدوات الصور</title>
-<meta name="description" content="أدوات صور مجانية شغالة جوه المتصفح: تكبير الصور، PDF لصور، وضغط الصور — من غير رفع أي ملف.">
-<meta name="theme-color" content="#0f1f3d">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>AM Tools</title>
 <style>
-  :root{--bg:#f4f6f9;--card:#fff;--ink:#0f1f3d;--muted:#63708a;--line:#e3e8f0;--ok:#0f9d6e}
-  *{box-sizing:border-box}
-  body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;line-height:1.6}
-  .wrap{max-width:760px;margin:0 auto;padding:24px 16px 60px}
-  h1{font-size:26px;margin:10px 0 4px}
-  .sub{color:var(--muted);font-size:15px;margin:0 0 22px}
-  .tools{display:grid;gap:12px}
-  a.tool{display:block;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px 18px;text-decoration:none;color:var(--ink)}
-  a.tool:active{border-color:var(--ok)}
-  a.tool .t{font-size:18px;font-weight:700;margin:0 0 2px}
-  a.tool .d{color:var(--muted);font-size:14px;margin:0}
-  a.tool .i{font-size:26px;float:left;margin-right:6px;line-height:1.2}
-  .foot{color:var(--muted);font-size:13px;text-align:center;margin-top:26px}
+body{margin:0;background:#f4f6f9;color:#0f1f3d;font:16px/1.6 system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif}
+form{min-height:85vh;display:grid;place-content:center;justify-items:center;gap:14px;padding:24px;text-align:center}
+h1{margin:0;font-size:28px}
+input,button{width:min(78vw,300px);min-height:52px;border-radius:14px;font:inherit;font-size:18px;text-align:center;box-sizing:border-box}
+input{background:#fff;border:1.5px solid #c3ccda;color:inherit}button{background:#0f1f3d;border:0;color:#fff;font-weight:700}
+p{min-height:26px;margin:0;color:#b3261e}
 </style>
 </head>
 <body>
-<div class="wrap">
-  <h1>AM Tools</h1>
-  <p class="sub">أدوات صور شغالة كلها على جهازك — مفيش صورة أو ملف بيترفع على أي سيرفر.</p>
-  <div class="tools">
-    <a class="tool" href="upscale.html">
-      <span class="i">🖼️</span>
-      <p class="t">تكبير الصور</p>
-      <p class="d">كبّر صورة ٢× أو ٤× بالذكاء الاصطناعي — تفاصيل أوضح وشعر ووشوش أنضف.</p>
-    </a>
-    <a class="tool" href="pdf.html">
-      <span class="i">📄</span>
-      <p class="t">PDF لصور</p>
-      <p class="d">حوّل صفحات PDF لصور JPG أو PNG، وتختار الجودة والصفحات وتنزّلهم كلهم ZIP.</p>
-    </a>
-    <a class="tool" href="compress.html">
-      <span class="i">🗜️</span>
-      <p class="t">ضغط الصور</p>
-      <p class="d">قلّل حجم صورة أو مجموعة صور من غير ما تبان مبكسلة، وشوف التوفير قبل ما تنزّل.</p>
-    </a>
-    <a class="tool" href="/spin360/">
-      <span class="i">🎥</span>
-      <p class="t">سبين 360</p>
-      <p class="d">صوّر فيديوهات جهاز الـ360 بسلو موشن وريفيرس، وحط اللوجو والأغنية — بيفتح بباسورد.</p>
-    </a>
-  </div>
-  <p class="foot">كل حاجة بتحصل جوه المتصفح على جهازك. مفيش تسجيل ولا رفع.</p>
-</div>
+<form id="gate" hidden><h1>AM Tools</h1>
+<input id="pass" type="password" inputmode="numeric" maxlength="4" autocomplete="current-password" placeholder="الباسورد (4 أرقام)" aria-label="الباسورد" dir="ltr">
+<button>دخول</button><p id="msg" role="alert"></p></form>
+<noscript>لازم تشغّل JavaScript.</noscript>
+<script>
+(async () => {
+  const LOCKED = {"n":2000000,"salt":"eLsAq88Z3EkCvNfVU1imYA==","iv":"b4qdHuqMwcw2Ao0d","box":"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"};
+  const KEY = 'amtools.key', b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+  const gate = document.getElementById('gate'), msg = document.getElementById('msg');
+  const open = async bits => {
+    const key = await crypto.subtle.importKey('raw', bits, 'AES-GCM', false, ['decrypt']);
+    return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(LOCKED.iv) }, key, b64(LOCKED.box)));
+  };
+  // Only replace the page once it has finished loading; earlier, write() would append to this one.
+  const loaded = new Promise(ok => document.readyState === 'complete' ? ok() : addEventListener('load', () => setTimeout(ok)));
+  const show = async html => { await loaded; document.open(); document.write(html); document.close(); };
+  gate.onsubmit = async e => {
+    e.preventDefault();
+    const pass = document.getElementById('pass').value.trim().replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));
+    if (!pass) return;
+    msg.textContent = 'ثانية واحدة...';
+    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveBits']);
+    const bits = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: b64(LOCKED.salt), iterations: LOCKED.n }, base, 256));
+    let html;
+    try { html = await open(bits); } catch (err) { msg.textContent = 'الباسورد غلط'; return; }
+    try { localStorage.setItem(KEY, btoa(String.fromCharCode(...bits))); } catch (err) { }
+    show(html);
+  };
+  let html;
+  try { html = await open(b64(localStorage.getItem(KEY))); } catch (err) { gate.hidden = false; return; }
+  show(html);
+})();
+</script>
 </body>
 </html>
